@@ -308,23 +308,33 @@ namespace AppInstaller::CLI::Workflow
 
     void ResetAllPins(Execution::Context& context)
     {
-        AICLI_LOG(CLI, Info, << "Resetting all pins");
-        context.Reporter.Info() << Resource::String::PinResettingAll << std::endl;
-
         std::string sourceId;
         if (context.Args.Contains(Execution::Args::Type::Source))
         {
             auto sourceName = context.Args.GetArg(Execution::Args::Type::Source);
             auto sources = Source::GetCurrentSources();
-            for (const auto& source : sources)
+            auto source = std::find_if(sources.begin(), sources.end(), [&](const SourceDetails& details)
             {
-                if (Utility::CaseInsensitiveEquals(source.Name, sourceName))
-                {
-                    sourceId = source.Identifier;
-                    break;
-                }
+                return Utility::ICUCaseInsensitiveEquals(details.Name, sourceName);
+            });
+
+            if (source == sources.end())
+            {
+                context.Reporter.Error() << Resource::String::SourceListNoneFound(Utility::LocIndString{ sourceName }) << std::endl;
+                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_NAME_DOES_NOT_EXIST);
             }
+
+            if (source->Identifier.empty())
+            {
+                context.Reporter.Error() << Resource::String::PinResetSourceIdentifierMissing(Utility::LocIndString{ source->Name }) << std::endl;
+                AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING);
+            }
+
+            sourceId = source->Identifier;
         }
+
+        AICLI_LOG(CLI, Info, << "Resetting all pins");
+        context.Reporter.Info() << Resource::String::PinResettingAll << std::endl;
 
         if (context.Get<Execution::Data::PinningData>().ResetAllPins(sourceId))
         {

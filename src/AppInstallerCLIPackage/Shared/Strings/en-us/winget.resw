@@ -1746,6 +1746,10 @@ Please specify one of them using the --source option to proceed.</value>
     <value>Pins reset successfully</value>
     <comment>Shown after resetting (deleting) all the pins</comment>
   </data>
+  <data name="PinResetSourceIdentifierMissing" xml:space="preserve">
+    <value>Cannot reset pins for source '{0}' because its identifier is missing.</value>
+    <comment>{Locked="{0}"} Error shown when a repository source has no identifier, so its pins cannot be safely reset. {0} is replaced by the source name.</comment>
+  </data>
   <data name="PinCannotOpenIndex" xml:space="preserve">
     <value>Unable to open pin database.</value>
     <comment>Error message for when we cannot open the database containing package pins.</comment>

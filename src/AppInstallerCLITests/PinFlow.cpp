@@ -3,6 +3,7 @@
 #include "pch.h"
 #include "WorkflowCommon.h"
 #include "TestHooks.h"
+#include "TestSettings.h"
 #include <Commands/PinCommand.h>
 #include <Workflows/PinFlow.h>
 #include <Microsoft/PinningIndex.h>
@@ -198,4 +199,105 @@ TEST_CASE("PinFlow_ResetEmpty", "[PinFlow][workflow]")
     INFO(pinResetOutput.str());
 
     REQUIRE(pinResetOutput.str().find(Resource::LocString(Resource::String::PinNoPinsExist)) != std::string::npos);
+}
+
+TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
+{
+    GroupPolicyTestOverride policies;
+    TempFile indexFile("pinningIndex", ".db");
+    TestHook::SetPinningIndex_Override pinningIndexOverride(indexFile.GetPath());
+
+    Pin sourcePin = Pin::CreateBlockingPin({ "package", "sourceId" });
+    Pin otherSourcePin = Pin::CreatePinningPin({ "package", "otherSourceId" });
+    Pin installedPin = Pin::CreateBlockingPin(PinKey::GetPinKeyForInstalled("productCode"));
+    {
+        auto index = PinningIndex::CreateNew(indexFile.GetPath().u8string());
+        index.AddPin(sourcePin);
+        index.AddPin(otherSourcePin);
+        index.AddPin(installedPin);
+    }
+
+    std::string sourceName = "TestSource";
+    std::string requestedSourceName = sourceName;
+    std::string sourceIdentifier = "sourceId";
+    bool includeIdentifier = true;
+    bool scopedReset = true;
+    HRESULT expectedResult = S_OK;
+
+    SECTION("Known source")
+    {
+    }
+    SECTION("Unknown source")
+    {
+        requestedSourceName = "MissingSource";
+        expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_NAME_DOES_NOT_EXIST;
+    }
+    SECTION("Empty source identifier")
+    {
+        sourceIdentifier.clear();
+        expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING;
+    }
+    SECTION("Missing source identifier")
+    {
+        includeIdentifier = false;
+        expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING;
+    }
+    SECTION("Unicode case-insensitive source name")
+    {
+        sourceName = "T\xC3\x89ST";
+        requestedSourceName = "t\xC3\xA9st";
+    }
+    SECTION("Unscoped reset")
+    {
+        scopedReset = false;
+    }
+
+    std::ostringstream sources;
+    sources <<
+        "Sources:\n"
+        "  - Name: " << sourceName << "\n"
+        "    Type: Microsoft.TestSource\n"
+        "    Arg: testArg\n"
+        "    Data: testData\n"
+        "    IsTombstone: false\n";
+    if (includeIdentifier)
+    {
+        sources << "    Identifier: \"" << sourceIdentifier << "\"\n";
+    }
+    SetSetting(AppInstaller::Settings::Stream::UserSources, sources.str());
+
+    std::ostringstream pinResetOutput;
+    TestContext resetContext{ pinResetOutput, std::cin };
+    resetContext.Args.AddArg(Execution::Args::Type::Force);
+    if (scopedReset)
+    {
+        resetContext.Args.AddArg(Execution::Args::Type::Source, requestedSourceName);
+    }
+
+    PinResetCommand pinReset({});
+    pinReset.Execute(resetContext);
+    INFO(pinResetOutput.str());
+
+    REQUIRE(resetContext.GetTerminationHR() == expectedResult);
+    auto index = PinningIndex::Open(indexFile.GetPath().u8string(), SQLiteStorageBase::OpenDisposition::Read);
+    if (scopedReset)
+    {
+        REQUIRE(index.GetAllPins().size() == (SUCCEEDED(expectedResult) ? 2 : 3));
+        REQUIRE(index.GetPin(otherSourcePin.GetKey()).value() == otherSourcePin);
+        REQUIRE(index.GetPin(installedPin.GetKey()).value() == installedPin);
+        if (SUCCEEDED(expectedResult))
+        {
+            REQUIRE_FALSE(index.GetPin(sourcePin.GetKey()).has_value());
+        }
+        else
+        {
+            REQUIRE(resetContext.IsTerminated());
+            REQUIRE(index.GetPin(sourcePin.GetKey()).value() == sourcePin);
+            REQUIRE(pinResetOutput.str().find(Resource::LocString(Resource::String::PinResettingAll)) == std::string::npos);
+        }
+    }
+    else
+    {
+        REQUIRE(index.GetAllPins().empty());
+    }
 }
