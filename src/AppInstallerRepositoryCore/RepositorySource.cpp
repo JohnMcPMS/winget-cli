@@ -18,7 +18,6 @@
 #endif
 
 #include <winget/GroupPolicy.h>
-#include <winget/Resources.h>
 
 using namespace AppInstaller::Settings;
 using namespace std::chrono_literals;
@@ -340,12 +339,30 @@ namespace AppInstaller::Repository
         return pathPart && *pathPart == identifier;
     }
 
+    bool SourceIdentifiersHaveEquivalentStorage(std::string_view first, std::string_view second)
+    {
+        if (first.empty() || second.empty() || !Utility::TryConvertToUTF16(first) || !Utility::TryConvertToUTF16(second))
+        {
+            return false;
+        }
+
+        auto firstPathPart = Utility::TryMakeSuitablePathPart(first);
+        auto secondPathPart = Utility::TryMakeSuitablePathPart(second);
+        if (!firstPathPart || !secondPathPart)
+        {
+            return false;
+        }
+
+        return Utility::OrdinalCaseInsensitiveEquals(
+            Utility::ConvertToUTF16(*firstPathPart), Utility::ConvertToUTF16(*secondPathPart));
+    }
+
     void ValidateExternalSourceIdentifier(std::string_view identifier)
     {
         if (!CheckExternalSourceIdentifier(identifier))
         {
-            auto message = StringResource::String::SourceIdentifierInvalid(Utility::LocIndView{ identifier });
-            THROW_HR_MSG(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID, "%hs", message.get().c_str());
+            AICLI_LOG(Repo, Error, << "Invalid source identifier: " << identifier);
+            THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
         }
     }
 

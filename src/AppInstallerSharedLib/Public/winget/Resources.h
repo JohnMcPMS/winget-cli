@@ -72,8 +72,6 @@ namespace AppInstaller
             WINGET_DEFINE_RESOURCE_STRINGID(SettingsWarningParseError);
             WINGET_DEFINE_RESOURCE_STRINGID(SettingsWarningUsingDefault);
 
-            WINGET_DEFINE_RESOURCE_STRINGID(SourceIdentifierInvalid);
-
             WINGET_DEFINE_RESOURCE_STRINGID(UnknownErrorCode);
         };
     }

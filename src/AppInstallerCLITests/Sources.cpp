@@ -10,7 +10,9 @@
 #include <AppInstallerRuntime.h>
 #include <AppInstallerStrings.h>
 #include <AppInstallerErrors.h>
+#include <AppInstallerFileLogger.h>
 #include <winget/Settings.h>
+#include <winget/ThreadGlobals.h>
 
 using namespace TestCommon;
 using namespace AppInstaller;
@@ -332,6 +334,45 @@ TEST_CASE("RepoSources_CheckAndValidateExternalSourceIdentifier", "[sources][Sou
         REQUIRE(CheckExternalSourceIdentifier(identifier));
         REQUIRE_NOTHROW(ValidateExternalSourceIdentifier(identifier));
     }
+}
+
+TEST_CASE("RepoSources_InvalidIdentifierDiagnostics", "[sources][SourceIdentity]")
+{
+    const std::string identifier = GENERATE("*PredefinedInstalledSource", "source:name", "source:{0}");
+    CAPTURE(identifier);
+    TempFile logFile{ "InvalidSourceIdentifier", ".log" };
+    AppInstaller::ThreadLocalStorage::WingetThreadGlobals threadGlobals;
+    auto previousThreadGlobals = threadGlobals.SetForCurrentThread();
+    auto& logger = AppInstaller::Logging::Log();
+    logger.SetEnabledChannels(AppInstaller::Logging::Channel::Repo);
+    logger.SetLevel(AppInstaller::Logging::Level::Error);
+    AppInstaller::Logging::FileLogger::Add(logFile.GetPath());
+
+    try
+    {
+        ValidateExternalSourceIdentifier(identifier);
+        FAIL("An invalid source identifier was accepted");
+    }
+    catch (const wil::ResultException& e)
+    {
+        REQUIRE(e.GetErrorCode() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+        REQUIRE_FALSE(e.GetFailureInfo().pszMessage && *e.GetFailureInfo().pszMessage);
+    }
+
+    logger.RemoveLogger(AppInstaller::Logging::FileLogger::GetNameForPath(logFile.GetPath()));
+    std::ifstream logStream{ logFile.GetPath(), std::ios::binary };
+    const auto logContents = ReadEntireStream(logStream);
+    REQUIRE(logContents.find("Invalid source identifier: " + identifier) != std::string::npos);
+}
+
+TEST_CASE("RepoSources_StorageEquivalence", "[sources][SourceIdentity]")
+{
+    REQUIRE(SourceIdentifiersHaveEquivalentStorage("a:b", "a_b"));
+    REQUIRE(SourceIdentifiersHaveEquivalentStorage("source ", "source"));
+    REQUIRE(SourceIdentifiersHaveEquivalentStorage("source", "SOURCE"));
+    REQUIRE(SourceIdentifiersHaveEquivalentStorage("source-\xC3\x84", "source-\xC3\xA4"));
+    REQUIRE_FALSE(SourceIdentifiersHaveEquivalentStorage("source-\xC3\x9F", "source-ss"));
+    REQUIRE_FALSE(SourceIdentifiersHaveEquivalentStorage("source-one", "source-two"));
 }
 
 TEST_CASE("RepoSources_InternalIdentifiers", "[sources][SourceIdentity]")

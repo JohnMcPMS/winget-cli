@@ -6,7 +6,9 @@
 #include "winget/Pin.h"
 #include "winget/RepositorySource.h"
 #include "Microsoft/SQLiteIndexSource.h"
+#include "SourceList.h"
 #include "AppInstallerDateTime.h"
+#include <winget/SQLiteMetadataTable.h>
 
 using namespace std::string_literals;
 using namespace AppInstaller::Repository::Microsoft;
@@ -18,10 +20,19 @@ namespace AppInstaller::Repository
     {
         constexpr std::string_view c_PackageTrackingFileName = "installed.db";
         constexpr std::string_view c_PackageTrackingCorruptedFileName = "installed-corrupted.db";
+        constexpr std::string_view c_PackageTrackingSourceIdentifier = "trackingSourceIdentifier";
+        constexpr std::string_view c_PackageTrackingLockName = "PackageTrackingCatalog";
 
-        std::string CreateNameForCPL(const std::string& pathName)
+        std::string GetTrackingPathName(std::string_view identifier)
         {
-            return "PackageTrackingCPL_"s + pathName;
+            std::string result{ identifier };
+            // Internal available sources retain their legacy leading-asterisk mapping.
+            if (!result.empty() && result.front() == '*')
+            {
+                result.front() = '_';
+            }
+            ValidateExternalSourceIdentifier(result);
+            return result;
         }
 
         std::filesystem::path GetPackageTrackingFilePath(const std::string& pathName)
@@ -30,6 +41,53 @@ namespace AppInstaller::Repository
             result /= pathName;
             result /= c_PackageTrackingFileName;
             return result;
+        }
+
+        // Call while holding the CrossProcessLock, before opening or recovering the database.
+        void ValidateTrackingPathOwnership(const std::filesystem::path& trackingDB, std::string_view identifier)
+        {
+            SourceList sourceList;
+            for (const SourceDetailsInternal& source : sourceList.GetCurrentSourceRefs(true))
+            {
+                if (source.Identifier != identifier && SourceIdentifiersHaveEquivalentStorage(source.Identifier, identifier))
+                {
+                    AICLI_LOG(Repo, Error, << "Tracking identifiers alias storage: " << identifier << " and " << source.Identifier);
+                    THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+                }
+            }
+
+            WIN32_FIND_DATAW data{};
+            wil::unique_hfind find{ FindFirstFileW(trackingDB.parent_path().c_str(), &data) };
+            if (!find)
+            {
+                DWORD error = GetLastError();
+                THROW_WIN32_IF(error, error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND);
+                return;
+            }
+
+            // FindFirstFile returns the long spelling even when reached through a case or short-name alias.
+            if (trackingDB.parent_path().filename().native() != data.cFileName ||
+                WI_IsFlagSet(data.dwFileAttributes, FILE_ATTRIBUTE_REPARSE_POINT))
+            {
+                AICLI_LOG(Repo, Error, << "Tracking directory aliases existing storage: " << trackingDB.parent_path() << "; source identifier: " << identifier);
+                THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+            }
+        }
+
+        // Ownership failures must not enter the corrupt-database recovery path.
+        void ValidateTrackingDatabaseOwnership(const SQLite::Connection& connection, std::string_view identifier, bool recordIfMissing)
+        {
+            auto owner = SQLite::MetadataTable::TryGetNamedValue<std::string>(connection, c_PackageTrackingSourceIdentifier);
+            if (owner && *owner != identifier)
+            {
+                AICLI_LOG(Repo, Error, << "Tracking database belongs to " << *owner << ", not " << identifier);
+                THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+            }
+
+            if (!owner && recordIfMissing)
+            {
+                SQLite::MetadataTable::SetNamedValue(connection, c_PackageTrackingSourceIdentifier, identifier);
+            }
         }
 
         // Call while holding the CrossProcessLock
@@ -54,8 +112,13 @@ namespace AppInstaller::Repository
                     //       Could write this all now but it will be better tested when there is a new schema.
                     return SQLiteIndex::Open(trackingDB.u8string(), SQLiteIndex::OpenDisposition::ReadWrite);
                 }
-                catch(...)
+                catch (const SQLite::SQLiteException& e)
                 {
+                    int error = HRESULT_CODE(e.GetErrorCode()) & 0xFF;
+                    if (error != SQLITE_CORRUPT && error != SQLITE_NOTADB)
+                    {
+                        throw;
+                    }
                     LOG_CAUGHT_EXCEPTION_MSG("Exception opening tracking catalog");
                 }
 
@@ -84,16 +147,19 @@ namespace AppInstaller::Repository
 
             std::shared_ptr<ISource> Open(IProgressCallback& callback) override
             {
-                m_details.Arg = Utility::MakeSuitablePathPart(m_details.Data);
+                m_details.Arg = GetTrackingPathName(m_details.Data);
                 std::filesystem::path trackingDB = GetPackageTrackingFilePath(m_details.Arg);
 
-                Synchronization::CrossProcessLock lock(CreateNameForCPL(m_details.Arg));
+                Synchronization::CrossProcessLock lock(c_PackageTrackingLockName);
                 if (!lock.Acquire(callback))
                 {
                     return {};
                 }
 
-                return std::make_shared<SQLiteIndexSource>(m_details, CreateOrOpenTrackingIndex(trackingDB));
+                ValidateTrackingPathOwnership(trackingDB, m_details.Data);
+                auto index = CreateOrOpenTrackingIndex(trackingDB);
+                ValidateTrackingDatabaseOwnership(index.GetConnection(), m_details.Data, true);
+                return std::make_shared<SQLiteIndexSource>(m_details, std::move(index));
             }
 
         private:
@@ -129,19 +195,24 @@ namespace AppInstaller::Repository
             {
                 THROW_HR_IF(E_INVALIDARG, !Utility::CaseInsensitiveEquals(details.Type, PackageTrackingCatalogSourceFactory::Type()));
 
-                std::string pathName = Utility::MakeSuitablePathPart(details.Data);
+                std::string pathName = GetTrackingPathName(details.Data);
 
-                Synchronization::CrossProcessLock lock(CreateNameForCPL(pathName));
+                Synchronization::CrossProcessLock lock(c_PackageTrackingLockName);
                 if (!lock.Acquire(progress))
                 {
                     return false;
                 }
 
                 std::filesystem::path trackingDB = GetPackageTrackingFilePath(pathName);
+                ValidateTrackingPathOwnership(trackingDB, details.Data);
 
                 if (std::filesystem::exists(trackingDB))
                 {
-                    std::filesystem::remove(trackingDB);
+                    {
+                        auto connection = SQLite::Connection::Create(trackingDB.u8string(), SQLite::Connection::OpenDisposition::ReadOnly);
+                        ValidateTrackingDatabaseOwnership(connection, details.Data, false);
+                    }
+                    SQLite::SQLiteStorageBase::DeleteSQLiteDatabase(trackingDB);
                 }
 
                 return true;

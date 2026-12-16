@@ -177,6 +177,7 @@ namespace winrt::Microsoft::Management::Deployment::implementation
             return TStatus::GroupPolicyError;
         case APPINSTALLER_CLI_ERROR_SOURCE_DATA_INTEGRITY_FAILURE:
         case APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID:
+        case APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT:
             return TStatus::CatalogError;
         case APPINSTALLER_CLI_ERROR_INTERNAL_ERROR:
         default:

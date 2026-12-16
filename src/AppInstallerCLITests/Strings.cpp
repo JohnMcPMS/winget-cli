@@ -136,6 +136,17 @@ TEST_CASE("CaseInsensitiveStartsWith", "[strings]")
     REQUIRE(!CaseInsensitiveStartsWith(" starts", "starts"));
 }
 
+TEST_CASE("OrdinalCaseInsensitiveEquals", "[strings][SourceIdentity]")
+{
+    REQUIRE(OrdinalCaseInsensitiveEquals(L"Source", L"SOURCE"));
+    REQUIRE(OrdinalCaseInsensitiveEquals(L"\u00c4pp", L"\u00e4PP"));
+    REQUIRE_FALSE(OrdinalCaseInsensitiveEquals(L"Stra\u00dfe", L"STRASSE"));
+    REQUIRE(OrdinalCaseInsensitiveEquals(L"SourceSuffix"sv.substr(0, 6), L"SOURCE"));
+    REQUIRE_FALSE(OrdinalCaseInsensitiveEquals(L"Source\0A"sv, L"Source\0B"sv));
+    REQUIRE(OrdinalCaseInsensitiveEquals({}, {}));
+    REQUIRE_FALSE(OrdinalCaseInsensitiveEquals({}, L"Source"));
+}
+
 TEST_CASE("CompareNatural", "[strings][listsort]")
 {
     REQUIRE(CompareNatural(L"App 9.9", L"APP 9.10") < 0);

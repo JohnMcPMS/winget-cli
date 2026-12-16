@@ -232,6 +232,7 @@ namespace AppInstaller
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_FONT_ROLLBACK_FAILED, "Font rollback failed. The font may not be in a good state. Try uninstalling after a restart."),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_UPDATE_INSTALL_TECHNOLOGY_MISMATCH, "An upgrade is available but uses a different install technology than the current installation"),
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID, "The source identifier is invalid. It must be a nonempty Windows filename of at most 255 UTF-16 code units and cannot begin with '*'. Contact the source provider."),
+            WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT, "The source identifier conflicts with another source's local state. Remove conflicting source registrations or contact the source provider."),
 
             // Install errors.
             WINGET_HRESULT_INFO(APPINSTALLER_CLI_ERROR_INSTALL_PACKAGE_IN_USE, "Application is currently running. Exit the application then try again."),

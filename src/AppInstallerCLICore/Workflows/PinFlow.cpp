@@ -320,20 +320,23 @@ namespace AppInstaller::CLI::Workflow
 
             if (source == sources.end())
             {
+                AICLI_LOG(CLI, Error, << "Cannot reset pins: source not found: " << sourceName);
                 context.Reporter.Error() << Resource::String::SourceListNoneFound(Utility::LocIndString{ sourceName }) << std::endl;
                 AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_NAME_DOES_NOT_EXIST);
             }
 
             if (source->Identifier.empty())
             {
+                AICLI_LOG(CLI, Error, << "Cannot reset pins: source identifier is missing for " << source->Name);
                 context.Reporter.Error() << Resource::String::PinResetSourceIdentifierMissing(Utility::LocIndString{ source->Name }) << std::endl;
                 AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING);
             }
 
             if (!CheckExternalSourceIdentifier(source->Identifier))
             {
+                AICLI_LOG(CLI, Error, << "Cannot reset pins: invalid source identifier '" << source->Identifier << "' for " << source->Name);
                 context.Reporter.Error() <<
-                    StringResource::String::SourceIdentifierInvalid(Utility::LocIndView{ source->Identifier }) << std::endl;
+                    Resource::String::SourceIdentifierInvalid(Utility::LocIndView{ source->Identifier }) << std::endl;
                 AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
             }
 

@@ -107,9 +107,7 @@ namespace AppInstaller::Fonts
 
         bool FontNamesEqual(const std::wstring& left, const std::wstring& right)
         {
-            const int result = CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE);
-            THROW_LAST_ERROR_IF(result == 0);
-            return result == CSTR_EQUAL;
+            return Utility::OrdinalCaseInsensitiveEquals(left.c_str(), right.c_str());
         }
 
         std::wstring GetFontFileTitle(const std::filesystem::path& fontFilePath)

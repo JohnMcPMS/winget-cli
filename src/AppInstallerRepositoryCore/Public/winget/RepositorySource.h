@@ -169,6 +169,9 @@ namespace AppInstaller::Repository
     // Throws APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID if validation fails.
     void ValidateExternalSourceIdentifier(std::string_view identifier);
 
+    // Compares legacy storage names using Windows ordinal case-insensitive comparison.
+    bool SourceIdentifiersHaveEquivalentStorage(std::string_view first, std::string_view second);
+
     // Check if a source matches a well known source
     std::optional<WellKnownSource> CheckForWellKnownSource(const SourceDetails& sourceDetails);
 

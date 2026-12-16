@@ -7,6 +7,7 @@
 #include <Commands/PinCommand.h>
 #include <Workflows/PinFlow.h>
 #include <Microsoft/PinningIndex.h>
+#include <AppInstallerFileLogger.h>
 #include <AppInstallerRuntime.h>
 #include <AppInstallerVersions.h>
 #include <winget/PinningData.h>
@@ -205,6 +206,7 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
 {
     GroupPolicyTestOverride policies;
     TempFile indexFile("pinningIndex", ".db");
+    TempFile logFile{ "PinResetSourceValidation", ".log" };
     TestHook::SetPinningIndex_Override pinningIndexOverride(indexFile.GetPath());
 
     Pin sourcePin = Pin::CreateBlockingPin({ "package", "sourceId" });
@@ -252,6 +254,11 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
         sourceIdentifier = "source:id";
         expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID;
     }
+    SECTION("Invalid identifier containing a format placeholder")
+    {
+        sourceIdentifier = "source:{0}";
+        expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID;
+    }
     SECTION("Unicode case-insensitive source name")
     {
         sourceName = "T\xC3\x89ST";
@@ -278,6 +285,11 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
 
     std::ostringstream pinResetOutput;
     TestContext resetContext{ pinResetOutput, std::cin };
+    auto previousThreadGlobals = resetContext.SetForCurrentThread();
+    auto& logger = AppInstaller::Logging::Log();
+    logger.SetEnabledChannels(AppInstaller::Logging::Channel::CLI);
+    logger.SetLevel(AppInstaller::Logging::Level::Error);
+    AppInstaller::Logging::FileLogger::Add(logFile.GetPath());
     resetContext.Args.AddArg(Execution::Args::Type::Force);
     if (scopedReset)
     {
@@ -287,6 +299,22 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
     PinResetCommand pinReset({});
     pinReset.Execute(resetContext);
     INFO(pinResetOutput.str());
+
+    logger.RemoveLogger(AppInstaller::Logging::FileLogger::GetNameForPath(logFile.GetPath()));
+    std::ifstream logStream{ logFile.GetPath(), std::ios::binary };
+    const auto logContents = ReadEntireStream(logStream);
+    if (expectedResult == APPINSTALLER_CLI_ERROR_SOURCE_NAME_DOES_NOT_EXIST)
+    {
+        REQUIRE(logContents.find("Cannot reset pins: source not found: " + requestedSourceName) != std::string::npos);
+    }
+    else if (expectedResult == APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING)
+    {
+        REQUIRE(logContents.find("Cannot reset pins: source identifier is missing for " + sourceName) != std::string::npos);
+    }
+    else if (expectedResult == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
+    {
+        REQUIRE(logContents.find("Cannot reset pins: invalid source identifier '" + sourceIdentifier + "' for " + sourceName) != std::string::npos);
+    }
 
     REQUIRE(resetContext.GetTerminationHR() == expectedResult);
     auto index = PinningIndex::Open(indexFile.GetPath().u8string(), SQLiteStorageBase::OpenDisposition::Read);
@@ -307,7 +335,7 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
             if (expectedResult == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
             {
                 REQUIRE(pinResetOutput.str().find(sourceIdentifier) != std::string::npos);
-                auto diagnostic = AppInstaller::StringResource::String::SourceIdentifierInvalid(AppInstaller::Utility::LocIndView{ sourceIdentifier });
+                auto diagnostic = Resource::String::SourceIdentifierInvalid(AppInstaller::Utility::LocIndView{ sourceIdentifier });
                 REQUIRE(pinResetOutput.str().find(diagnostic.get()) != std::string::npos);
                 REQUIRE(pinResetOutput.str().find(AppInstaller::GetUserPresentableMessage(expectedResult)) == std::string::npos);
             }

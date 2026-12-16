@@ -5,6 +5,7 @@
 #include "TestHooks.h"
 #include "TestSettings.h"
 #include "TestRestRequestHandler.h"
+#include <AppInstallerFileLogger.h>
 #include <Rest/RestSource.h>
 #include <Rest/RestInformationCache.h>
 #include <Rest/RestSourceFactory.h>
@@ -482,6 +483,7 @@ TEST_CASE("SourceAddFlow_InvalidSourceIdentifier", "[SourceAddFlow][workflow][So
 {
     const std::string identifier = GENERATE("*PredefinedInstalledSource", "source:name", "source:{0}");
     CAPTURE(identifier);
+    TempFile logFile{ "SourceAdd_InvalidSourceIdentifier", ".log" };
     AppInstaller::Settings::Stream{ AppInstaller::Settings::Stream::RestInformationCache }.Remove();
     AppInstaller::Repository::Rest::RestInformationCache cache;
     auto response = web::json::value::parse(LR"({"Data":{"SourceIdentifier":"","ServerSupportedVersions":["1.0.0"]}})");
@@ -491,6 +493,10 @@ TEST_CASE("SourceAddFlow_InvalidSourceIdentifier", "[SourceAddFlow][workflow][So
     std::ostringstream output;
     TestContext context{ output, std::cin };
     auto previousThreadGlobals = context.SetForCurrentThread();
+    auto& logger = AppInstaller::Logging::Log();
+    logger.SetEnabledChannels(AppInstaller::Logging::Channel::Repo);
+    logger.SetLevel(AppInstaller::Logging::Level::Error);
+    AppInstaller::Logging::FileLogger::Add(logFile.GetPath());
     context.Args.AddArg(Execution::Args::Type::SourceName, "IdentifierValidation"sv);
     context.Args.AddArg(Execution::Args::Type::SourceArg, "https://source-identifier.test"sv);
     context.Args.AddArg(Execution::Args::Type::SourceType, Rest::RestSourceFactory::Type());
@@ -498,10 +504,15 @@ TEST_CASE("SourceAddFlow_InvalidSourceIdentifier", "[SourceAddFlow][workflow][So
     CreateSourceForSourceAdd(context);
     REQUIRE(context.GetTerminationHR() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
     REQUIRE_FALSE(context.Contains(Execution::Data::Source));
-    REQUIRE(output.str().find(identifier) != std::string::npos);
-    auto diagnostic = AppInstaller::StringResource::String::SourceIdentifierInvalid(AppInstaller::Utility::LocIndView{ identifier });
-    REQUIRE(output.str().find(diagnostic.get()) != std::string::npos);
-    REQUIRE(output.str().find(AppInstaller::GetUserPresentableMessage(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)) == std::string::npos);
+    auto diagnostic = AppInstaller::GetUserPresentableMessage(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    auto diagnosticPosition = output.str().find(diagnostic);
+    REQUIRE(diagnosticPosition != std::string::npos);
+    REQUIRE(output.str().find(diagnostic, diagnosticPosition + diagnostic.size()) == std::string::npos);
+
+    logger.RemoveLogger(AppInstaller::Logging::FileLogger::GetNameForPath(logFile.GetPath()));
+    std::ifstream logStream{ logFile.GetPath(), std::ios::binary };
+    const auto logContents = AppInstaller::Utility::ReadEntireStream(logStream);
+    REQUIRE(logContents.find("Invalid source identifier: " + identifier) != std::string::npos);
 }
 
 TEST_CASE("SourceAddFlow_Agreement", "[SourceAddFlow][workflow]")

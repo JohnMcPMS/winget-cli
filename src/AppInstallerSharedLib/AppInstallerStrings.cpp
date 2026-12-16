@@ -170,6 +170,15 @@ namespace AppInstaller::Utility
         return ToLower(a) == ToLower(b);
     }
 
+    bool OrdinalCaseInsensitiveEquals(std::wstring_view a, std::wstring_view b)
+    {
+        int result = CompareStringOrdinal(
+            a.empty() ? L"" : a.data(), wil::safe_cast<int>(a.size()),
+            b.empty() ? L"" : b.data(), wil::safe_cast<int>(b.size()), TRUE);
+        THROW_LAST_ERROR_IF(result == 0);
+        return result == CSTR_EQUAL;
+    }
+
     int CompareNatural(std::wstring_view a, std::wstring_view b)
     {
         int result = CompareStringEx(LOCALE_NAME_INVARIANT, SORT_DIGITSASNUMBERS | SORT_STRINGSORT | LINGUISTIC_IGNORECASE,

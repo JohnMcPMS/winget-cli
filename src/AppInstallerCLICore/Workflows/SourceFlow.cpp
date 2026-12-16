@@ -170,8 +170,7 @@ namespace AppInstaller::CLI::Workflow
             context.Reporter.Error() << Resource::String::SourceAddOpenSourceFailed << std::endl;
             if (e.GetErrorCode() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
             {
-                const auto* message = e.GetFailureInfo().pszMessage;
-                context.Reporter.Error() << (message && *message ? Utility::ConvertToUTF8(message) : GetUserPresentableMessage(e)) << std::endl;
+                context.Reporter.Error() << GetUserPresentableMessage(e) << std::endl;
                 AICLI_TERMINATE_CONTEXT(e.GetErrorCode());
             }
 

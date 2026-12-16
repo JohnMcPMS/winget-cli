@@ -738,6 +738,7 @@ namespace AppInstaller::CLI::Resource
         WINGET_DEFINE_RESOURCE_STRINGID(SourceExplicitArgumentDescription);
         WINGET_DEFINE_RESOURCE_STRINGID(SourceExportCommandLongDescription);
         WINGET_DEFINE_RESOURCE_STRINGID(SourceExportCommandShortDescription);
+        WINGET_DEFINE_RESOURCE_STRINGID(SourceIdentifierInvalid);
         WINGET_DEFINE_RESOURCE_STRINGID(SourceListAdditionalSource);
         WINGET_DEFINE_RESOURCE_STRINGID(SourceListAllowedSource);
         WINGET_DEFINE_RESOURCE_STRINGID(SourceListArg);

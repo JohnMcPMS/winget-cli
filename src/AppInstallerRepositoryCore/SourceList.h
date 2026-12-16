@@ -60,7 +60,8 @@ namespace AppInstaller::Repository
 
         // Get a list of current sources references which can be used to update the contents in place.
         // e.g. update the LastTimeUpdated value of sources.
-        std::vector<std::reference_wrapper<SourceDetailsInternal>> GetCurrentSourceRefs();
+        // Hidden sources can be included for storage ownership checks; tombstones and metadata are always excluded.
+        std::vector<std::reference_wrapper<SourceDetailsInternal>> GetCurrentSourceRefs(bool includeHidden = false);
 
         // Current source means source that's not in tombstone
         SourceDetailsInternal* GetCurrentSource(std::string_view name);

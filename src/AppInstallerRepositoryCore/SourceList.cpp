@@ -232,9 +232,9 @@ namespace AppInstaller::Repository
                 Utility::CaseInsensitiveEquals(left.Type, right.Type);
         }
 
-        bool ShouldBeHidden(const SourceDetailsInternal& details)
+        bool ShouldBeHidden(const SourceDetailsInternal& details, bool includeHidden = false)
         {
-            return details.IsTombstone || details.Origin == SourceOrigin::Metadata || !details.IsVisible;
+            return details.IsTombstone || details.Origin == SourceOrigin::Metadata || (!includeHidden && !details.IsVisible);
         }
     }
 
@@ -443,13 +443,13 @@ namespace AppInstaller::Repository
         OverwriteMetadata();
     }
 
-    std::vector<std::reference_wrapper<SourceDetailsInternal>> SourceList::GetCurrentSourceRefs()
+    std::vector<std::reference_wrapper<SourceDetailsInternal>> SourceList::GetCurrentSourceRefs(bool includeHidden)
     {
         std::vector<std::reference_wrapper<SourceDetailsInternal>> result;
 
         for (auto& s : m_sourceList)
         {
-            if (!ShouldBeHidden(s))
+            if (!ShouldBeHidden(s, includeHidden))
             {
                 result.emplace_back(std::ref(s));
             }

@@ -52,6 +52,9 @@ namespace AppInstaller::Repository::Microsoft
         // Opens an existing SQLiteIndex database.
         static SQLiteIndex Open(const std::string& filePath, OpenDisposition disposition, Utility::ManagedFile&& indexFile = {});
 
+        // Gets the connection for initialization before the index is shared.
+        const SQLite::Connection& GetConnection() const { return m_dbconn; }
+
         // Creates a copy of the given index.
         static SQLiteIndex CopyFrom(const std::string& filePath, SQLiteIndex& source);
 

@@ -192,6 +192,7 @@ namespace winrt::Microsoft::Management::Deployment::implementation
         case APPINSTALLER_CLI_ERROR_RESTSOURCE_INVALID_VERSION:
         case APPINSTALLER_CLI_ERROR_SOURCE_DATA_INTEGRITY_FAILURE:
         case APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID:
+        case APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT:
             resultStatus = winrt::Microsoft::Management::Deployment::FindPackagesResultStatus::CatalogError;
             break;
         case E_INVALIDARG:
