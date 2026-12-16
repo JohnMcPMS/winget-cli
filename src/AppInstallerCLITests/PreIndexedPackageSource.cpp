@@ -246,6 +246,72 @@ namespace
     constexpr std::string_view s_BaselineIdentity = "Baseline_8wekyb3d8bbwe"sv;
 }
 
+TEST_CASE("PIPS_IdentifierValidation", "[pips][SourceIdentity]")
+{
+    auto identifier = GENERATE("*PredefinedInstalledSource"s, "source:name"s, "source "s, "CON"s);
+    CAPTURE(identifier);
+
+    SourceDetails details;
+    details.Name = "IdentifierValidation";
+    details.Type = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Type();
+    details.Data = s_FullIdentity;
+    details.Identifier = identifier;
+
+    auto factory = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Create();
+    auto reference = factory->Create(details);
+    REQUIRE_THROWS_HR(reference->GetIdentifier(), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    REQUIRE_THROWS_HR(CreateLocalFilePackageStore(details), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+
+    details.Identifier.clear();
+    details.Data = identifier;
+    reference = factory->Create(details);
+    REQUIRE_THROWS_HR(reference->GetIdentifier(), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    REQUIRE_THROWS_HR(CreateLocalFilePackageStore(details), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+}
+
+TEST_CASE("PIPS_ValidAndLegacyIdentifiers", "[pips][source_data][SourceIdentity]")
+{
+    SourceDetails details;
+    details.Name = "IdentifierValidation";
+    details.Type = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Type();
+    details.Data = s_FullIdentity;
+    std::string expectedIdentifier{ s_FullIdentity };
+
+    SECTION("Saved identifier is preserved")
+    {
+        details.Identifier = "Saved.Source_8wekyb3d8bbwe";
+        expectedIdentifier = details.Identifier;
+    }
+    SECTION("Legacy identifier is derived from source data")
+    {
+    }
+    SECTION("Legacy delta-only data retains its identifier")
+    {
+        SourceData data;
+        data.DeltaIdentity(std::string{ s_DeltaIdentity });
+        details.Data = data.Serialize();
+        expectedIdentifier = s_DeltaIdentity;
+    }
+
+    auto factory = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Create();
+    auto reference = factory->Create(details);
+    REQUIRE(reference->GetIdentifier() == expectedIdentifier);
+    REQUIRE_NOTHROW(CreateLocalFilePackageStore(details));
+}
+
+TEST_CASE("PIPS_UnresolvedIdentifier", "[pips][SourceIdentity]")
+{
+    SourceDetails details;
+    details.Name = "IdentifierValidation";
+    details.Type = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Type();
+    auto factory = AppInstaller::Repository::Microsoft::PreIndexedPackageSourceFactory::Create();
+    auto reference = factory->Create(details);
+
+    REQUIRE(reference->GetIdentifier().empty());
+    REQUIRE_NOTHROW(reference->GetInformation());
+    REQUIRE_THROWS_HR(CreateLocalFilePackageStore(details), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+}
+
 TEST_CASE("PreIndexedSourceData_BareIdentity", "[pips][source_data]")
 {
     SourceData data{ s_WinGetSourceIdentity };

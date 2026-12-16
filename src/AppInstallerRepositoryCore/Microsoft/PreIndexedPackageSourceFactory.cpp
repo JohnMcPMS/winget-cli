@@ -82,7 +82,15 @@ namespace AppInstaller::Repository::Microsoft
                 m_form = SelectFormForOpen(m_details);
             }
 
-            std::string GetIdentifier() override { return m_details.Identifier; }
+            std::string GetIdentifier() override
+            {
+                if (!m_details.Identifier.empty() || !m_details.Data.empty())
+                {
+                    ValidateSourceIdentifier(m_details.Identifier);
+                }
+
+                return m_details.Identifier;
+            }
 
             SourceDetails& GetDetails() override { return m_details; };
 
@@ -358,14 +366,16 @@ namespace AppInstaller::Repository::Microsoft
             // Records what a form discovered about the source's packages.
             static void WriteDiscoveredIdentities(SourceDetails& details, const std::string& data)
             {
-                details.Data = data;
+                auto identifier = SourceData{ data }.SourceIdentity();
+                ValidateSourceIdentifier(identifier);
 
                 // The identity of the source itself is derived from what it is made of rather
                 // than chosen, so that it is the same every time it is computed. The local state
                 // directory and the cross process lock are both derived from it, which is why it
                 // must not depend on how much has been learned so far; see
                 // SourceData::SourceIdentity.
-                details.Identifier = SourceData{ data }.SourceIdentity();
+                details.Data = data;
+                details.Identifier = std::move(identifier);
             }
 
             // Drops everything a form left behind, for a form that the source is not going to use.

@@ -3,8 +3,10 @@
 #include "pch.h"
 #include "TestCommon.h"
 #include "TestRestRequestHandler.h"
+#include "TestSettings.h"
 #include <Rest/RestClient.h>
 #include <Rest/RestInformationCache.h>
+#include <Rest/RestSourceFactory.h>
 #include <Rest/Schema/IRestClient.h>
 #include <Rest/Schema/InformationResponseDeserializer.h>
 #include <AppInstallerVersions.h>
@@ -560,6 +562,109 @@ web::json::value CreateInformationResponse(std::string_view identifier)
     stream << R"({ "Data": { "SourceIdentifier": ")" << identifier << R"(", "ServerSupportedVersions": [ "1.0.0" ] } })";
 
     return web::json::value::parse(stream.str());
+}
+
+TEST_CASE("RestSource_InvalidIdentifier_FreshInformation", "[RestSource][SourceIdentity]")
+{
+    auto identifier = GENERATE(
+        "*PredefinedInstalledSource", "*Tracking", "source:name", "source\\name", "source ", "source.", "CON", "source\nname");
+    CAPTURE(identifier);
+    Settings::Stream{ Settings::Stream::RestInformationCache }.Remove();
+
+    auto response = CreateInformationResponse("placeholder");
+    response[L"Data"][L"SourceIdentifier"] = web::json::value::string(ConvertToUTF16(identifier));
+    HttpClientHelper helper{ GetTestRestRequestHandler(web::http::status_codes::OK, response.serialize()) };
+    REQUIRE_THROWS_HR(
+        RestClient::GetInformation(TestRestUri, {}, {}, helper),
+        APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+
+    RestInformationCache cache;
+    REQUIRE_FALSE(cache.Get(L"http://restsource.net/information", {}, {}).has_value());
+}
+
+TEST_CASE("RestSource_InvalidIdentifier_CachedInitialization", "[RestSource][RestInformationCache][SourceIdentity]")
+{
+    auto identifier = GENERATE("*PredefinedInstalledSource", "*CustomSource", "source:name", "source ", "CON");
+    CAPTURE(identifier);
+    TestCommon::GroupPolicyTestOverride policies;
+    Settings::Stream{ Settings::Stream::RestInformationCache }.Remove();
+    TestCommon::SetSetting(Settings::Stream::UserSources, "Sources: []");
+    TestCommon::RemoveSetting(Settings::Stream::SourcesMetadata);
+
+    const std::string sourceUri = "https://source-identifier.test";
+    auto response = CreateInformationResponse(identifier);
+    RestInformationCache cache;
+    cache.Cache(L"https://source-identifier.test/information", {}, {}, {}, response);
+
+    Repository::SourceDetails details;
+    details.Name = "IdentifierValidation";
+    details.Type = RestSourceFactory::Type();
+    details.Arg = sourceUri;
+    details.Identifier = "SavedIdentifier";
+    auto reference = RestSourceFactory::Create()->Create(details);
+    ProgressCallback progress;
+
+    SECTION("Identifier access")
+    {
+        REQUIRE_THROWS_HR(reference->GetIdentifier(), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    }
+    SECTION("Information access")
+    {
+        REQUIRE_THROWS_HR(reference->GetInformation(), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    }
+    SECTION("Open")
+    {
+        REQUIRE_THROWS_HR(reference->Open(progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    }
+    SECTION("Add without prior information access")
+    {
+        Repository::Source source{ details.Name, details.Arg, details.Type, Repository::SourceTrustLevel::None, {} };
+        REQUIRE_THROWS_HR(source.Add(progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+        REQUIRE(source.GetDetails().Identifier.empty());
+        auto sources = Repository::Source::GetCurrentSources();
+        REQUIRE(std::none_of(sources.begin(), sources.end(), [&](const auto& sourceDetails)
+        {
+            return sourceDetails.Name == details.Name;
+        }));
+        REQUIRE_FALSE(Settings::Stream{ Settings::Stream::SourcesMetadata }.Get());
+    }
+
+    REQUIRE(reference->GetDetails().Identifier == details.Identifier);
+}
+
+TEST_CASE("RestSource_ValidIdentifier_CachedInitialization", "[RestSource][RestInformationCache][SourceIdentity]")
+{
+    Settings::Stream{ Settings::Stream::RestInformationCache }.Remove();
+    const std::string identifier = "Source.With.MixedCase";
+    const std::string sourceUri = "https://source-identifier.test";
+    RestInformationCache cache;
+    cache.Cache(L"https://source-identifier.test/information", {}, {}, {}, CreateInformationResponse(identifier));
+
+    Repository::SourceDetails details;
+    details.Name = "IdentifierValidation";
+    details.Type = RestSourceFactory::Type();
+    details.Arg = sourceUri;
+    auto reference = RestSourceFactory::Create()->Create(details);
+    REQUIRE(reference->GetIdentifier() == identifier);
+    REQUIRE_NOTHROW(reference->GetInformation());
+
+    ProgressCallback progress;
+    auto source = reference->Open(progress);
+    REQUIRE(source->GetIdentifier() == identifier);
+    REQUIRE(source->GetDetails().Identifier == identifier);
+
+    TestCommon::GroupPolicyTestOverride policies;
+    TestCommon::SetSetting(Settings::Stream::UserSources, "Sources: []");
+    TestCommon::RemoveSetting(Settings::Stream::SourcesMetadata);
+    Repository::Source sourceToAdd{ details.Name, details.Arg, details.Type, Repository::SourceTrustLevel::None, {} };
+    REQUIRE(sourceToAdd.Add(progress));
+    auto sources = Repository::Source::GetCurrentSources();
+    auto addedSource = std::find_if(sources.begin(), sources.end(), [&](const auto& sourceDetails)
+    {
+        return sourceDetails.Name == details.Name;
+    });
+    REQUIRE(addedSource != sources.end());
+    REQUIRE(addedSource->Identifier == identifier);
 }
 
 TEST_CASE("RestInformationCache_Get", "[RestInformationCache]")

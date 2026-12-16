@@ -330,6 +330,21 @@ namespace AppInstaller::CLI::Workflow
                 AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING);
             }
 
+            try
+            {
+                ValidateSourceIdentifier(source->Identifier);
+            }
+            catch (const wil::ResultException& e)
+            {
+                if (e.GetErrorCode() != APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
+                {
+                    throw;
+                }
+
+                context.Reporter.Error() << GetUserPresentableMessage(e) << std::endl;
+                AICLI_TERMINATE_CONTEXT(e.GetErrorCode());
+            }
+
             sourceId = source->Identifier;
         }
 

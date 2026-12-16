@@ -176,6 +176,7 @@ namespace winrt::Microsoft::Management::Deployment::implementation
         case APPINSTALLER_CLI_ERROR_BLOCKED_BY_POLICY:
             return TStatus::GroupPolicyError;
         case APPINSTALLER_CLI_ERROR_SOURCE_DATA_INTEGRITY_FAILURE:
+        case APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID:
             return TStatus::CatalogError;
         case APPINSTALLER_CLI_ERROR_INTERNAL_ERROR:
         default:

@@ -302,6 +302,73 @@ namespace
 }
 
 
+TEST_CASE("RepoSources_ValidateIdentifier", "[sources][SourceIdentity]")
+{
+    const std::vector<std::string> invalidIdentifiers{
+        "", "*PredefinedInstalledSource", "*Tracking", "*CustomSource",
+        ".", "..", "CON", "con.txt", "NUL", "COM1", "LPT9.txt",
+        "COM\xC2\xB9", "LPT\xC2\xB2.txt",
+        "source/name", "source\\name", "source:name", "source|name",
+        "source?name", "source*name", "source<name", "source>name", "source\"name",
+        "source ", "source.", "source. ", " ",
+        std::string{ "source\0name", 11 }, "source\nname", "\xFF",
+        std::string(256, 'a'), std::string(254, 'a') + "\xF0\x9F\x98\x80"
+    };
+    for (const auto& identifier : invalidIdentifiers)
+    {
+        CAPTURE(identifier);
+        REQUIRE_THROWS_HR(ValidateSourceIdentifier(identifier), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    }
+
+    const std::vector<std::string> validIdentifiers{
+        "Source123", "Microsoft.Winget.Source_8wekyb3d8bbwe", "StoreEdgeFD",
+        "Source.With.MixedCase", "source name", "source..name", "COM10", "T\xC3\xA9st",
+        std::string(255, 'a'), std::string(253, 'a') + "\xF0\x9F\x98\x80"
+    };
+    for (const auto& identifier : validIdentifiers)
+    {
+        CAPTURE(identifier);
+        REQUIRE_NOTHROW(ValidateSourceIdentifier(identifier));
+    }
+}
+
+TEST_CASE("RepoSources_InternalIdentifiers", "[sources][SourceIdentity]")
+{
+    Source installed{ PredefinedSource::Installed };
+    REQUIRE(installed.GetIdentifier() == "*PredefinedInstalledSource");
+
+    auto testSource = std::make_shared<TestSource>();
+    Source internal{ testSource };
+    REQUIRE(internal.GetIdentifier() == testSource->Details.Identifier);
+    REQUIRE(internal.GetIdentifier().front() == '*');
+}
+
+TEST_CASE("RepoSources_InvalidIdentifierRecovery", "[sources][SourceIdentity]")
+{
+    GroupPolicyTestOverride policies;
+    auto type = GENERATE("Microsoft.Rest", "Microsoft.PreIndexed.Package");
+    std::ostringstream setting;
+    setting <<
+        "Sources:\n"
+        "  - Name: IdentifierValidation\n"
+        "    Type: " << type << "\n"
+        "    Arg: https://source-identifier.test\n"
+        "    Data: Source_8wekyb3d8bbwe\n"
+        "    Identifier: \"*PredefinedInstalledSource\"\n"
+        "    IsTombstone: false\n";
+    SetSetting(Stream::UserSources, setting.str());
+
+    auto sources = Source::GetCurrentSources();
+    auto source = std::find_if(sources.begin(), sources.end(), [](const auto& details)
+    {
+        return details.Name == "IdentifierValidation";
+    });
+    REQUIRE(source != sources.end());
+    REQUIRE(source->Identifier == "*PredefinedInstalledSource");
+    REQUIRE(Source::DropSource(source->Name));
+    REQUIRE_FALSE(Source{ "IdentifierValidation" });
+}
+
 TEST_CASE("RepoSources_UserSettingDoesNotExist", "[sources]")
 {
     RemoveSetting(Stream::UserSources);

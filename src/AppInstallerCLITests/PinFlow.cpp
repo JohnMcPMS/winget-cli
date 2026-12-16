@@ -242,6 +242,16 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
         includeIdentifier = false;
         expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING;
     }
+    SECTION("Reserved installed-source identifier")
+    {
+        sourceIdentifier = "*PredefinedInstalledSource";
+        expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID;
+    }
+    SECTION("Unsuitable source identifier")
+    {
+        sourceIdentifier = "source:id";
+        expectedResult = APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID;
+    }
     SECTION("Unicode case-insensitive source name")
     {
         sourceName = "T\xC3\x89ST";

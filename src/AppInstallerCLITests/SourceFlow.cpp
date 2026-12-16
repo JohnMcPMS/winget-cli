@@ -6,6 +6,8 @@
 #include "TestSettings.h"
 #include "TestRestRequestHandler.h"
 #include <Rest/RestSource.h>
+#include <Rest/RestInformationCache.h>
+#include <Rest/RestSourceFactory.h>
 #include <Microsoft/PinningIndex.h>
 #include <winget/ManifestYamlParser.h>
 #include <Commands/DscSourceResource.h>
@@ -474,6 +476,26 @@ void OverrideForSourceAddWithAgreements(TestContext& context, bool isAddExpected
         testSource->Information.RequiredQueryParameters.emplace_back("Market");
         context << Workflow::HandleSourceAgreements(Source{ testSource });
     } });
+}
+
+TEST_CASE("SourceAddFlow_InvalidSourceIdentifier", "[SourceAddFlow][workflow][SourceIdentity]")
+{
+    AppInstaller::Settings::Stream{ AppInstaller::Settings::Stream::RestInformationCache }.Remove();
+    AppInstaller::Repository::Rest::RestInformationCache cache;
+    cache.Cache(L"https://source-identifier.test/information", {}, {}, {},
+        web::json::value::parse(LR"({"Data":{"SourceIdentifier":"*PredefinedInstalledSource","ServerSupportedVersions":["1.0.0"]}})"));
+
+    std::ostringstream output;
+    TestContext context{ output, std::cin };
+    auto previousThreadGlobals = context.SetForCurrentThread();
+    context.Args.AddArg(Execution::Args::Type::SourceName, "IdentifierValidation");
+    context.Args.AddArg(Execution::Args::Type::SourceArg, "https://source-identifier.test");
+    context.Args.AddArg(Execution::Args::Type::SourceType, Rest::RestSourceFactory::Type());
+
+    CreateSourceForSourceAdd(context);
+    REQUIRE(context.GetTerminationHR() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    REQUIRE_FALSE(context.Contains<Execution::Data::Source>());
+    REQUIRE(output.str().find(AppInstaller::GetUserPresentableMessage(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)) != std::string::npos);
 }
 
 TEST_CASE("SourceAddFlow_Agreement", "[SourceAddFlow][workflow]")
