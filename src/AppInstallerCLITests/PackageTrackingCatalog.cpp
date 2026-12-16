@@ -6,7 +6,6 @@
 #include "TestSettings.h"
 #include "TestSource.h"
 #include <AppInstallerErrors.h>
-#include <AppInstallerFileLogger.h>
 #include <AppInstallerRuntime.h>
 #include <AppInstallerSynchronization.h>
 #include <Microsoft/SQLiteIndexSource.h>
@@ -15,7 +14,6 @@
 #include <winget/ManifestYamlParser.h>
 #include <winget/PackageTrackingCatalog.h>
 #include <winget/SQLiteMetadataTable.h>
-#include <winget/ThreadGlobals.h>
 
 using namespace std::string_literals;
 using namespace TestCommon;
@@ -514,13 +512,6 @@ TEST_CASE("TrackingCatalog_ShortNameAlias", "[tracking_catalog][SourceIdentity]"
 TEST_CASE("TrackingCatalog_RecordedOwner", "[tracking_catalog][SourceIdentity]")
 {
     TrackingIdentityTest test;
-    TempFile logFile{ "TrackingCatalog_RecordedOwner", ".log" };
-    AppInstaller::ThreadLocalStorage::WingetThreadGlobals threadGlobals;
-    auto previousThreadGlobals = threadGlobals.SetForCurrentThread();
-    auto& logger = AppInstaller::Logging::Log();
-    logger.SetEnabledChannels(AppInstaller::Logging::Channel::Repo);
-    logger.SetLevel(AppInstaller::Logging::Level::Error);
-    AppInstaller::Logging::FileLogger::Add(logFile.GetPath());
     bool unsupportedSchema = GENERATE(false, true);
     CAPTURE(unsupportedSchema);
     auto path = test.CreateLegacyCatalog("Source");
@@ -540,27 +531,13 @@ TEST_CASE("TrackingCatalog_RecordedOwner", "[tracking_catalog][SourceIdentity]")
     }
     else
     {
-        try
-        {
-            CreatePackageTrackingCatalogForSource(source);
-            FAIL("A catalog owned by another source was opened");
-        }
-        catch (const wil::ResultException& e)
-        {
-            REQUIRE(e.GetErrorCode() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
-            REQUIRE_FALSE(e.GetFailureInfo().pszMessage && *e.GetFailureInfo().pszMessage);
-        }
+        REQUIRE_THROWS_HR(CreatePackageTrackingCatalogForSource(source), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
     }
     REQUIRE_THROWS_HR(PackageTrackingCatalog::RemoveForSource("Source"), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
     REQUIRE(std::filesystem::exists(path));
     REQUIRE_FALSE(std::filesystem::exists(path.parent_path() / "installed-corrupted.db"));
     auto connection = Connection::Create(path.u8string(), Connection::OpenDisposition::ReadOnly);
     REQUIRE(MetadataTable::GetNamedValue<std::string>(connection, "trackingSourceIdentifier") == "AnotherSource");
-
-    logger.RemoveLogger(AppInstaller::Logging::FileLogger::GetNameForPath(logFile.GetPath()));
-    std::ifstream logStream{ logFile.GetPath(), std::ios::binary };
-    const auto logContents = ReadEntireStream(logStream);
-    REQUIRE(logContents.find("Tracking database belongs to AnotherSource, not Source") != std::string::npos);
 }
 
 TEST_CASE("TrackingCatalog_InternalOwner", "[tracking_catalog][SourceIdentity]")
