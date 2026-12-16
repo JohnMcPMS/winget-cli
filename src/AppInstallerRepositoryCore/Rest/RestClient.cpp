@@ -166,14 +166,14 @@ namespace AppInstaller::Repository::Rest
 
             InformationResponseDeserializer responseDeserializer;
             result = responseDeserializer.Deserialize(response.value());
-            ValidateSourceIdentifier(result->SourceIdentifier);
+            ValidateExternalSourceIdentifier(result->SourceIdentifier);
 
             // Cache the information value as requested
             informationCache.Cache(endpoint, customHeader, caller, cacheControl, std::move(response).value());
         }
         else
         {
-            ValidateSourceIdentifier(result->SourceIdentifier);
+            ValidateExternalSourceIdentifier(result->SourceIdentifier);
         }
 
         return std::move(result).value();

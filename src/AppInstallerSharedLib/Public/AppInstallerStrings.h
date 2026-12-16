@@ -211,6 +211,9 @@ namespace AppInstaller::Utility
     // cannot be represented, such as a reserved device name or a value that is entirely trailing spaces.
     std::string MakeSuitablePathPart(std::string_view candidate);
 
+    // As above, but returns nullopt when the candidate cannot be represented.
+    std::optional<std::string> TryMakeSuitablePathPart(std::string_view candidate);
+
     // Splits the file name part off of the given URI.
     std::pair<std::string, std::filesystem::path> SplitFileNameFromURI(std::string_view uri);
 

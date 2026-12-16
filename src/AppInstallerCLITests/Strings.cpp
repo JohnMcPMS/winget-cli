@@ -216,7 +216,7 @@ TEST_CASE("ReplaceWhileCopying", "[strings]")
     REQUIRE(ReplaceWhileCopying(L"A red apple", L"", L"green") == L"A red apple");
 }
 
-TEST_CASE("MakeSuitablePathPart", "[strings]")
+TEST_CASE("MakeSuitablePathPart", "[strings][SourceIdentity]")
 {
     REQUIRE(MakeSuitablePathPart("A\\B") == "A_B");
     REQUIRE(MakeSuitablePathPart("A\\B/") == "A_B_");
@@ -268,6 +268,20 @@ TEST_CASE("MakeSuitablePathPart", "[strings]")
 
     // An empty candidate is unchanged; emptiness is the caller's concern.
     REQUIRE(MakeSuitablePathPart("") == "");
+}
+
+TEST_CASE("TryMakeSuitablePathPart", "[strings][SourceIdentity]")
+{
+    for (const auto& candidate : { "COM1", "NUL.txt", "CON ", "LPT\xC2\xB2.txt", " ", "   " })
+    {
+        CAPTURE(candidate);
+        REQUIRE_FALSE(TryMakeSuitablePathPart(candidate).has_value());
+    }
+
+    REQUIRE(TryMakeSuitablePathPart("A\\B").value() == "A_B");
+    REQUIRE(TryMakeSuitablePathPart("source. ").value() == "source_");
+    REQUIRE(TryMakeSuitablePathPart("source").value() == "source");
+    REQUIRE(TryMakeSuitablePathPart("").value().empty());
 }
 
 TEST_CASE("GetFileNameFromURI", "[strings]")

@@ -162,6 +162,13 @@ namespace AppInstaller::Repository
         int32_t Priority = 0;
     };
 
+    // Returns whether a resolved external source identifier is valid without rewriting it.
+    // Internal source identifiers beginning with '*' are not accepted.
+    bool CheckExternalSourceIdentifier(std::string_view identifier);
+
+    // Throws APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID if validation fails.
+    void ValidateExternalSourceIdentifier(std::string_view identifier);
+
     // Check if a source matches a well known source
     std::optional<WellKnownSource> CheckForWellKnownSource(const SourceDetails& sourceDetails);
 

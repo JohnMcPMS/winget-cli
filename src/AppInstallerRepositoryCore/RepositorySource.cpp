@@ -18,6 +18,7 @@
 #endif
 
 #include <winget/GroupPolicy.h>
+#include <winget/Resources.h>
 
 using namespace AppInstaller::Settings;
 using namespace std::chrono_literals;
@@ -319,6 +320,33 @@ namespace AppInstaller::Repository
         }
 
         THROW_HR(APPINSTALLER_CLI_ERROR_INVALID_SOURCE_TYPE);
+    }
+
+    bool CheckExternalSourceIdentifier(std::string_view identifier)
+    {
+        if (identifier.empty() || identifier.front() == '*')
+        {
+            return false;
+        }
+
+        // Windows limits filename components by UTF-16 code units, not grapheme clusters.
+        auto utf16Identifier = Utility::TryConvertToUTF16(identifier);
+        if (!utf16Identifier || utf16Identifier->size() > 255 || Utility::ConvertToUTF8(*utf16Identifier) != identifier)
+        {
+            return false;
+        }
+
+        auto pathPart = Utility::TryMakeSuitablePathPart(identifier);
+        return pathPart && *pathPart == identifier;
+    }
+
+    void ValidateExternalSourceIdentifier(std::string_view identifier)
+    {
+        if (!CheckExternalSourceIdentifier(identifier))
+        {
+            auto message = StringResource::String::SourceIdentifierInvalid(Utility::LocIndView{ identifier });
+            THROW_HR_MSG(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID, "%hs", message.get().c_str());
+        }
     }
 
     SourceTrustLevel ConvertToSourceTrustLevelEnum(std::string_view trustLevel)
@@ -940,6 +968,9 @@ namespace AppInstaller::Repository
         {
             throw GroupPolicyException(blockingPolicy);
         }
+
+        // Resolve and validate source information before persisting the source.
+        GetInformation();
 
         sourceDetails.LastUpdateTime = Utility::ConvertUnixEpochToSystemClock(0);
 

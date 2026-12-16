@@ -304,6 +304,13 @@ TEST_CASE("PinFlow_ResetWithSource", "[PinFlow][workflow][SourceIdentity]")
             REQUIRE(resetContext.IsTerminated());
             REQUIRE(index.GetPin(sourcePin.GetKey()).value() == sourcePin);
             REQUIRE(pinResetOutput.str().find(Resource::LocString(Resource::String::PinResettingAll)) == std::string::npos);
+            if (expectedResult == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
+            {
+                REQUIRE(pinResetOutput.str().find(sourceIdentifier) != std::string::npos);
+                auto diagnostic = AppInstaller::StringResource::String::SourceIdentifierInvalid(AppInstaller::Utility::LocIndView{ sourceIdentifier });
+                REQUIRE(pinResetOutput.str().find(diagnostic.get()) != std::string::npos);
+                REQUIRE(pinResetOutput.str().find(AppInstaller::GetUserPresentableMessage(expectedResult)) == std::string::npos);
+            }
         }
     }
     else

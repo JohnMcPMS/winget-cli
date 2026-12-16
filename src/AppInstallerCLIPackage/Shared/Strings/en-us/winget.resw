@@ -2412,6 +2412,14 @@ Please specify one of them using the --source option to proceed.</value>
   <data name="APPINSTALLER_CLI_ERROR_SOURCE_DATA_INTEGRITY_FAILURE" xml:space="preserve">
     <value>The source data is corrupted or tampered</value>
   </data>
+  <data name="APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID" xml:space="preserve">
+    <value>The source identifier is invalid. It must be a nonempty Windows filename of at most 255 UTF-16 code units and cannot begin with '*'. Contact the source provider.</value>
+    <comment>{Locked="UTF-16","*"} An external package source returned an invalid identifier. The literal '*' prefix is reserved for internal sources. UTF-16 code units specify the Windows filename length limit.</comment>
+  </data>
+  <data name="SourceIdentifierInvalid" xml:space="preserve">
+    <value>The source identifier '{0}' is invalid. It must be a nonempty Windows filename of at most 255 UTF-16 code units and cannot begin with '*'. Contact the source provider.</value>
+    <comment>{Locked="{0}","UTF-16","*"} {0} is the invalid identifier reported by an external package source or saved in its configuration. The literal '*' prefix is reserved for internal sources. UTF-16 code units specify the Windows filename length limit.</comment>
+  </data>
   <data name="APPINSTALLER_CLI_ERROR_STREAM_READ_FAILURE" xml:space="preserve">
     <value>Error reading from the stream</value>
   </data>

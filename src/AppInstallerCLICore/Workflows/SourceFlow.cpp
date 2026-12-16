@@ -164,16 +164,23 @@ namespace AppInstaller::CLI::Workflow
 
             context.Add<Execution::Data::Source>(std::move(sourceToAdd));
         }
-        catch (...)
+        catch (const wil::ResultException& e)
         {
-            HRESULT hr = HandleException(nullptr, std::current_exception());
+            HandleException(nullptr, std::current_exception());
             context.Reporter.Error() << Resource::String::SourceAddOpenSourceFailed << std::endl;
-            if (hr == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
+            if (e.GetErrorCode() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
             {
-                context.Reporter.Error() << GetUserPresentableMessage(hr) << std::endl;
-                AICLI_TERMINATE_CONTEXT(hr);
+                const auto* message = e.GetFailureInfo().pszMessage;
+                context.Reporter.Error() << (message && *message ? Utility::ConvertToUTF8(message) : GetUserPresentableMessage(e)) << std::endl;
+                AICLI_TERMINATE_CONTEXT(e.GetErrorCode());
             }
 
+            AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_OPEN_FAILED);
+        }
+        catch (...)
+        {
+            HandleException(nullptr, std::current_exception());
+            context.Reporter.Error() << Resource::String::SourceAddOpenSourceFailed << std::endl;
             AICLI_TERMINATE_CONTEXT(APPINSTALLER_CLI_ERROR_SOURCE_OPEN_FAILED);
         }
     }

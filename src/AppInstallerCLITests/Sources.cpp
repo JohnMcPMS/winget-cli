@@ -302,7 +302,7 @@ namespace
 }
 
 
-TEST_CASE("RepoSources_ValidateIdentifier", "[sources][SourceIdentity]")
+TEST_CASE("RepoSources_CheckAndValidateExternalSourceIdentifier", "[sources][SourceIdentity]")
 {
     const std::vector<std::string> invalidIdentifiers{
         "", "*PredefinedInstalledSource", "*Tracking", "*CustomSource",
@@ -317,7 +317,8 @@ TEST_CASE("RepoSources_ValidateIdentifier", "[sources][SourceIdentity]")
     for (const auto& identifier : invalidIdentifiers)
     {
         CAPTURE(identifier);
-        REQUIRE_THROWS_HR(ValidateSourceIdentifier(identifier), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+        REQUIRE_FALSE(CheckExternalSourceIdentifier(identifier));
+        REQUIRE_THROWS_HR(ValidateExternalSourceIdentifier(identifier), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
     }
 
     const std::vector<std::string> validIdentifiers{
@@ -328,7 +329,8 @@ TEST_CASE("RepoSources_ValidateIdentifier", "[sources][SourceIdentity]")
     for (const auto& identifier : validIdentifiers)
     {
         CAPTURE(identifier);
-        REQUIRE_NOTHROW(ValidateSourceIdentifier(identifier));
+        REQUIRE(CheckExternalSourceIdentifier(identifier));
+        REQUIRE_NOTHROW(ValidateExternalSourceIdentifier(identifier));
     }
 }
 

@@ -718,13 +718,20 @@ namespace AppInstaller::Utility
         return result;
     }
 
+    std::string MakeSuitablePathPart(std::string_view candidate)
+    {
+        auto result = TryMakeSuitablePathPart(candidate);
+        THROW_HR_IF(E_INVALIDARG, !result);
+        return std::move(result).value();
+    }
+
     // Follow the rules at https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file to replace
     // invalid characters in a candidate path part.
     // Additionally, based on https://docs.microsoft.com/en-us/windows/win32/fileio/filesystem-functionality-comparison#limits
     // limit the number of characters to 255.
     // Trailing spaces and dots are also handled, as Win32 removes those when it normalizes a path and the
     // result of this function is expected to be the name that the file system actually uses.
-    std::string MakeSuitablePathPart(std::string_view candidate)
+    std::optional<std::string> TryMakeSuitablePathPart(std::string_view candidate)
     {
         constexpr char replaceChar = '_';
         constexpr std::string_view illegalChars = R"(<>:"/\|?*)";
@@ -796,10 +803,13 @@ namespace AppInstaller::Utility
         }
 
         // A candidate that consists only of characters that are removed here cannot be used as a path part.
-        THROW_HR_IF(E_INVALIDARG, result.empty() && !candidate.empty());
+        if (result.empty() && !candidate.empty())
+        {
+            return std::nullopt;
+        }
 
         // Third, look for any newly formed illegal names.
-        // For now just error on these cases; they should not happen often.
+        // These names cannot be represented.
         // The COM/LPT names using the superscript digits (U+00B9, U+00B2, U+00B3) are reserved as well; they are
         // written here as explicit UTF-8 byte sequences so that the encoding of this file cannot alter them.
         for (const auto& illegalName : {
@@ -811,7 +821,7 @@ namespace AppInstaller::Utility
             // Either equals the illegal name (starts with and same length) or starts with and the first character after is a .
             if (CaseInsensitiveStartsWith(result, illegalName) && (result.size() == illegalName.size() || result[illegalName.size()] == '.'))
             {
-                THROW_HR(E_INVALIDARG);
+                return std::nullopt;
             }
         }
 

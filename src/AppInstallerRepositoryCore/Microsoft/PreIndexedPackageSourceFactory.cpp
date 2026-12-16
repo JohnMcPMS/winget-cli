@@ -86,7 +86,7 @@ namespace AppInstaller::Repository::Microsoft
             {
                 if (!m_details.Identifier.empty() || !m_details.Data.empty())
                 {
-                    ValidateSourceIdentifier(m_details.Identifier);
+                    ValidateExternalSourceIdentifier(m_details.Identifier);
                 }
 
                 return m_details.Identifier;
@@ -367,7 +367,7 @@ namespace AppInstaller::Repository::Microsoft
             static void WriteDiscoveredIdentities(SourceDetails& details, const std::string& data)
             {
                 auto identifier = SourceData{ data }.SourceIdentity();
-                ValidateSourceIdentifier(identifier);
+                ValidateExternalSourceIdentifier(identifier);
 
                 // The identity of the source itself is derived from what it is made of rather
                 // than chosen, so that it is the same every time it is computed. The local state

@@ -83,7 +83,7 @@ namespace AppInstaller::Repository::Microsoft::PreIndexed
         // The fallback exists because Identifier was not always stored; a source written by an old
         // enough client has only Data, which is the value such a client would have put there.
         m_sourceIdentity = details.Identifier.empty() ? SourceData{ details.Data }.SourceIdentity() : details.Identifier;
-        ValidateSourceIdentifier(m_sourceIdentity);
+        ValidateExternalSourceIdentifier(m_sourceIdentity);
     }
 
     bool PackageStoreBase::RequireStoreOrigin() const
