@@ -15,6 +15,7 @@
 #include <Microsoft/PreIndexed/SourceData.h>
 #include <Microsoft/SQLiteIndex.h>
 #include <winget/Settings.h>
+#include <winget/Yaml.h>
 
 using namespace std::string_literals;
 using namespace std::string_view_literals;
@@ -937,10 +938,30 @@ TEST_CASE("PIPS_LegacyIdentifierCollisionPreservesOtherOwner", "[pips][local_fil
     REQUIRE(AddSource(owner.MakeDetails("Owner"), progress));
     auto deltaContents = GetContents(owner.StatePath() / s_DeltaMsixName);
     auto baselineContents = GetContents(owner.StatePath() / s_BaselineMsixName);
-    auto settings = ReadEntireStream(*Stream{ Stream::UserSources }.Get());
-    settings += "\n  - Name: Legacy\n    Type: Microsoft.PreIndexed.Package\n    Arg: unused\n"
-        "    Identifier: " + owner.FullIndexFamilyName + "\n    IsTombstone: false\n    Data: " + owner.FullIndexFamilyName + "\n";
-    SetSetting(Stream::UserSources, settings);
+    Source ownerSource{ "Owner" };
+    REQUIRE(ownerSource);
+    auto legacyDetails = ownerSource.GetDetails();
+    legacyDetails.Name = "Legacy";
+    legacyDetails.Arg = "unused";
+    legacyDetails.Data = owner.FullIndexFamilyName;
+
+    YAML::Emitter settings;
+    settings << YAML::BeginMap << YAML::Key << "Sources"sv << YAML::Value << YAML::BeginSeq;
+    for (const auto& details : { ownerSource.GetDetails(), legacyDetails })
+    {
+        settings << YAML::BeginMap;
+        settings << YAML::Key << "Name"sv << YAML::Value << details.Name;
+        settings << YAML::Key << "Type"sv << YAML::Value << details.Type;
+        settings << YAML::Key << "Arg"sv << YAML::Value << details.Arg;
+        settings << YAML::Key << "Data"sv << YAML::Value << details.Data;
+        settings << YAML::Key << "Identifier"sv << YAML::Value << details.Identifier;
+        settings << YAML::Key << "IsTombstone"sv << YAML::Value << false;
+        settings << YAML::EndMap;
+    }
+    settings << YAML::EndSeq << YAML::EndMap;
+    SetSetting(Stream::UserSources, settings.str());
+    REQUIRE(Source{ "Owner" });
+    REQUIRE(Source{ "Legacy" });
 
     owner.AddPackage(MakeIndexFields(s_Package3Id));
     owner.Publish(s_SecondVersion, true);
