@@ -8,3 +8,4 @@
 * Reject source additions that reuse another source's public identifier or its storage name, and preserve existing data when removing legacy duplicate registrations.
 * Repair missing identifiers in legacy preindexed source registrations without refreshing their package data.
 * Reject REST sources that report a different identifier than their saved registration, including case-only changes.
+* Log a deprecation warning for source policies with an empty identifier while continuing to support them.

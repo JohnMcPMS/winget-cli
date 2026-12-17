@@ -207,6 +207,12 @@ namespace AppInstaller::Settings
                 return std::nullopt;
             }
 
+            if (source.Identifier.empty())
+            {
+                AICLI_LOG(Core, Warning, << "Source policy with an empty Identifier is deprecated: " << source.Name <<
+                    ". Configure a nonempty Identifier in the policy.");
+            }
+
 #ifndef AICLI_DISABLE_TEST_HOOKS
             // Enable certificate pinning configuration through GP sources for testing
             const std::string pinningConfigurationName = "CertificatePinning";

@@ -120,6 +120,25 @@ TEST_CASE("GroupPolicy_UpdateInterval_OldName", "[groupPolicy]")
     }
 }
 
+TEST_CASE("GroupPolicy_Sources_EmptyIdentifier", "[groupPolicy][SourceIdentity]")
+{
+    const bool additionalSources = GENERATE(true, false);
+    CAPTURE(additionalSources);
+    auto policiesKey = RegCreateVolatileTestRoot();
+    auto sourcesKey = RegCreateVolatileSubKey(policiesKey.get(),
+        additionalSources ? AdditionalSourcesPolicyKeyName : AllowedSourcesPolicyKeyName);
+    SetRegistryValue(sourcesKey.get(), L"0",
+        GetSourceJson(L"legacy-source", L"https://source-identifier.test", L"Microsoft.Rest", L"", L"", L"[]", L"false"), REG_SZ);
+    GroupPolicy groupPolicy{ policiesKey.get() };
+
+    auto policy = additionalSources ?
+        groupPolicy.GetValue<ValuePolicy::AdditionalSources>() : groupPolicy.GetValue<ValuePolicy::AllowedSources>();
+    REQUIRE(policy.has_value());
+    REQUIRE(policy->size() == 1);
+    REQUIRE(policy->front().Name == "legacy-source");
+    REQUIRE(policy->front().Identifier.empty());
+}
+
 TEST_CASE("GroupPolicy_Sources", "[groupPolicy][uses-test-certificates]")
 {
     auto policiesKey = RegCreateVolatileTestRoot();
