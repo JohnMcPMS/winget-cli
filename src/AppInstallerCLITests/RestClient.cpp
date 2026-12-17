@@ -644,6 +644,8 @@ TEST_CASE("RestSource_ValidIdentifier_CachedInitialization", "[RestSource][RestI
     details.Name = "IdentifierValidation";
     details.Type = RestSourceFactory::Type();
     details.Arg = sourceUri;
+    details.Identifier = GENERATE_COPY(std::string{}, identifier);
+    CAPTURE(details.Identifier);
     auto reference = RestSourceFactory::Create()->Create(details);
     REQUIRE(reference->GetIdentifier() == identifier);
     REQUIRE_NOTHROW(reference->GetInformation());
@@ -665,6 +667,44 @@ TEST_CASE("RestSource_ValidIdentifier_CachedInitialization", "[RestSource][RestI
     });
     REQUIRE(addedSource != sources.end());
     REQUIRE(addedSource->Identifier == identifier);
+}
+
+TEST_CASE("RestSource_ChangedIdentifier_CachedInitialization", "[RestSource][RestInformationCache][SourceIdentity]")
+{
+    Settings::Stream{ Settings::Stream::RestInformationCache }.Remove();
+    const std::string reportedIdentifier = GENERATE("DifferentIdentifier", "savedidentifier");
+    CAPTURE(reportedIdentifier);
+    RestInformationCache cache;
+    cache.Cache(L"https://source-identifier.test/information", {}, {}, {}, CreateInformationResponse(reportedIdentifier));
+
+    Repository::SourceDetails details;
+    details.Name = "IdentifierStability";
+    details.Type = RestSourceFactory::Type();
+    details.Arg = "https://source-identifier.test";
+    details.Identifier = "SavedIdentifier";
+    auto reference = RestSourceFactory::Create()->Create(details);
+    ProgressCallback progress;
+
+    SECTION("Identifier access")
+    {
+        REQUIRE_THROWS_HR(reference->GetIdentifier(), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    }
+    SECTION("Information access")
+    {
+        REQUIRE_THROWS_HR(reference->GetInformation(), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    }
+    SECTION("Open")
+    {
+        REQUIRE_THROWS_HR(reference->Open(progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    }
+
+    REQUIRE(reference->GetDetails().Identifier == details.Identifier);
+    cache.Cache(L"https://source-identifier.test/information", {}, {}, {}, CreateInformationResponse(details.Identifier));
+    REQUIRE_NOTHROW(reference->GetInformation());
+    REQUIRE(reference->GetIdentifier() == details.Identifier);
+    auto source = reference->Open(progress);
+    REQUIRE(source->GetIdentifier() == details.Identifier);
+    REQUIRE(source->GetDetails().Identifier == details.Identifier);
 }
 
 TEST_CASE("RestInformationCache_Get", "[RestInformationCache]")

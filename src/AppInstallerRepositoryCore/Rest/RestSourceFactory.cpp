@@ -76,8 +76,15 @@ namespace AppInstaller::Repository::Rest
                             ? *m_overridePinningConfiguration
                             : m_details.CertificatePinningConfiguration;
                         m_httpClientHelper.SetPinningConfiguration(pinConfig, m_threadGlobals);
-                        m_restClientInformation = RestClient::GetInformation(m_details.Arg, m_customHeader, m_caller, m_httpClientHelper);
+                        auto restClientInformation = RestClient::GetInformation(m_details.Arg, m_customHeader, m_caller, m_httpClientHelper);
+                        if (!m_details.Identifier.empty() && m_details.Identifier != restClientInformation.SourceIdentifier)
+                        {
+                            AICLI_LOG(Repo, Error, << "REST source identifier changed: " << m_details.Name <<
+                                " [" << m_details.Identifier << "] -> [" << restClientInformation.SourceIdentifier << "]");
+                            THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+                        }
 
+                        m_restClientInformation = std::move(restClientInformation);
                         m_details.Identifier = m_restClientInformation.SourceIdentifier;
 
                         m_information.UnsupportedPackageMatchFields = m_restClientInformation.UnsupportedPackageMatchFields;

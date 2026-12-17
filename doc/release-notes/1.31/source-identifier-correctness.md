@@ -7,3 +7,4 @@
 * Prevent source identifier aliases from sharing or deleting another source's package tracking data, while preserving unambiguous existing catalogs.
 * Reject source additions that reuse another source's public identifier or its storage name, and preserve existing data when removing legacy duplicate registrations.
 * Repair missing identifiers in legacy preindexed source registrations without refreshing their package data.
+* Reject REST sources that report a different identifier than their saved registration, including case-only changes.
