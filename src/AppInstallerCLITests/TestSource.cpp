@@ -3,6 +3,7 @@
 #include "pch.h"
 #include "TestCommon.h"
 #include "TestSource.h"
+#include <SourceList.h>
 
 using namespace AppInstaller;
 using namespace AppInstaller::Repository;
@@ -452,6 +453,33 @@ namespace TestCommon
         result->ShouldUpdateBeforeOpenResult = ShouldUpdateBeforeOpenResult;
 
         return result;
+    }
+
+    std::string TestSourceFactory::GetSourceIdentifier(const SourceDetails& details) const
+    {
+        return OnGetSourceIdentifier ? OnGetSourceIdentifier(details) : ISourceFactory::GetSourceIdentifier(details);
+    }
+
+    bool TestSourceFactory::PrepareAdd(SourceDetails& details, IProgressCallback&)
+    {
+        if (OnPrepareAdd)
+        {
+            OnPrepareAdd(details);
+        }
+        else if (details.Identifier.empty())
+        {
+            details.Identifier = Utility::MakeSuitablePathPart("TestSource_" + details.Name);
+            for (auto known : { WellKnownSource::WinGet, WellKnownSource::MicrosoftStore, WellKnownSource::DesktopFrameworks, WellKnownSource::WinGetFont })
+            {
+                auto source = GetWellKnownSourceDetailsInternal(known);
+                if (Utility::CaseInsensitiveEquals(details.Type, source.Type) && details.Arg == source.Arg)
+                {
+                    details.Identifier = source.Identifier;
+                    break;
+                }
+            }
+        }
+        return true;
     }
 
     bool TestSourceFactory::Add(SourceDetails& details, IProgressCallback&)

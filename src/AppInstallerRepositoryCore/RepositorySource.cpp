@@ -31,6 +31,30 @@ namespace AppInstaller::Repository
         static std::map<std::string, std::function<std::unique_ptr<ISourceFactory>()>> s_Sources_TestHook_SourceFactories;
 #endif
 
+        void ResolveSourceIdentifiers(SourceList& sourceList)
+        {
+            std::vector<SourceDetails> repairs;
+            for (const auto& sourceRef : sourceList.GetCurrentSourceRefs(true))
+            {
+                const auto& source = sourceRef.get();
+                if (source.Origin != SourceOrigin::User || !source.Identifier.empty())
+                {
+                    continue;
+                }
+                auto factory = ISourceFactory::TryGetForType(source.Type);
+                if (factory)
+                {
+                    SourceDetails repair = source;
+                    repair.Identifier = factory->GetSourceIdentifier(source);
+                    if (!repair.Identifier.empty())
+                    {
+                        repairs.emplace_back(std::move(repair));
+                    }
+                }
+            }
+            sourceList.RepairSourceIdentifiers(repairs);
+        }
+
         std::shared_ptr<ISourceReference> CreateSourceFromDetails(const SourceDetails& details)
         {
             return ISourceFactory::GetForType(details.Type)->Create(details);
@@ -93,6 +117,15 @@ namespace AppInstaller::Repository
                     return result;
                 }
             }
+            catch (const wil::ResultException& e)
+            {
+                if (e.GetErrorCode() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT ||
+                    e.GetErrorCode() == APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID)
+                {
+                    throw;
+                }
+                LOG_CAUGHT_EXCEPTION();
+            }
             CATCH_LOG();
 
             std::chrono::milliseconds millisecondsToWait = GetMillisecondsToWait(waitSecondsForRetry);
@@ -130,14 +163,12 @@ namespace AppInstaller::Repository
             return AddOrUpdateFromDetails(details, &ISourceFactory::Add, progress);
         }
 
-        AddOrUpdateResult UpdateSourceFromDetails(SourceDetails& details, IProgressCallback& progress)
+        AddOrUpdateResult UpdateSourceFromDetails(SourceDetails& details, bool isBackground, IProgressCallback& progress)
         {
-            return AddOrUpdateFromDetails(details, &ISourceFactory::Update, progress);
-        }
-
-        AddOrUpdateResult BackgroundUpdateSourceFromDetails(SourceDetails& details, IProgressCallback& progress)
-        {
-            return AddOrUpdateFromDetails(details, &ISourceFactory::BackgroundUpdate, progress);
+            SourceList sourceList;
+            ResolveSourceIdentifiers(sourceList);
+            sourceList.ValidateSourceIdentity(details, true);
+            return AddOrUpdateFromDetails(details, isBackground ? &ISourceFactory::BackgroundUpdate : &ISourceFactory::Update, progress);
         }
 
         bool RemoveSourceFromDetails(const SourceDetails& details, IProgressCallback& progress)
@@ -278,6 +309,13 @@ namespace AppInstaller::Repository
 
     std::unique_ptr<ISourceFactory> ISourceFactory::GetForType(std::string_view type)
     {
+        auto factory = TryGetForType(type);
+        THROW_HR_IF(APPINSTALLER_CLI_ERROR_INVALID_SOURCE_TYPE, !factory);
+        return factory;
+    }
+
+    std::unique_ptr<ISourceFactory> ISourceFactory::TryGetForType(std::string_view type)
+    {
 #ifndef AICLI_DISABLE_TEST_HOOKS
         // Tests can ensure case matching
         auto itr = s_Sources_TestHook_SourceFactories.find(std::string(type));
@@ -318,7 +356,7 @@ namespace AppInstaller::Repository
             return Rest::RestSourceFactory::Create();
         }
 
-        THROW_HR(APPINSTALLER_CLI_ERROR_INVALID_SOURCE_TYPE);
+        return nullptr;
     }
 
     bool CheckExternalSourceIdentifier(std::string_view identifier)
@@ -883,7 +921,7 @@ namespace AppInstaller::Repository
                         {
                             // TODO: Consider adding a context callback to indicate we are doing the same action
                             // to avoid the progress bar fill up multiple times.
-                            AddOrUpdateResult updateResult = BackgroundUpdateSourceFromDetails(details, progress);
+                            AddOrUpdateResult updateResult = UpdateSourceFromDetails(details, true, progress);
 
                             if (updateResult.MetadataWritten)
                             {
@@ -989,6 +1027,22 @@ namespace AppInstaller::Repository
         // Resolve and validate source information before persisting the source.
         GetInformation();
 
+        SourceDetails preparedDetails = sourceDetails;
+        if (!AddOrUpdateFromDetails(preparedDetails, &ISourceFactory::PrepareAdd, progress).UpdateChecked)
+        {
+            return false;
+        }
+        if (!sourceDetails.Identifier.empty() && sourceDetails.Identifier != preparedDetails.Identifier)
+        {
+            AICLI_LOG(Repo, Error, << "Source identifier changed during preparation: " << sourceDetails.Name <<
+                " [" << sourceDetails.Identifier << "] => [" << preparedDetails.Identifier << "]");
+            THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+        }
+        sourceDetails = std::move(preparedDetails);
+
+        ResolveSourceIdentifiers(sourceList);
+        sourceList.ValidateSourceIdentity(sourceDetails);
+
         sourceDetails.LastUpdateTime = Utility::ConvertUnixEpochToSystemClock(0);
 
         // Allow the origin to stay as Default if the incoming details match a well known value
@@ -1027,7 +1081,7 @@ namespace AppInstaller::Repository
             {
                 // TODO: Consider adding a context callback to indicate we are doing the same action
                 // to avoid the progress bar fill up multiple times.
-                AddOrUpdateResult updateResult = UpdateSourceFromDetails(details, progress);
+                AddOrUpdateResult updateResult = UpdateSourceFromDetails(details, false, progress);
 
                 if (updateResult.MetadataWritten)
                 {
@@ -1062,10 +1116,16 @@ namespace AppInstaller::Repository
 
         EnsureSourceIsRemovable(details);
 
-        bool result = RemoveSourceFromDetails(details, progress);
+        SourceList sourceList;
+        ResolveSourceIdentifiers(sourceList);
+        if (!sourceList.IsCurrentSource(details))
+        {
+            AICLI_LOG(Repo, Error, << "Source registration changed before removal: " << details.Name);
+            THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+        }
+        bool result = sourceList.IsSourceIdentityShared(details) || RemoveSourceFromDetails(details, progress);
         if (result)
         {
-            SourceList sourceList;
             sourceList.RemoveSource(details);
         }
 

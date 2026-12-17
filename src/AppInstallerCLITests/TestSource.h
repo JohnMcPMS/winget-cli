@@ -185,6 +185,7 @@ namespace TestCommon
         using OpenFunctor = std::function<std::shared_ptr<AppInstaller::Repository::ISource>(const AppInstaller::Repository::SourceDetails&)>;
         using OpenFunctorWithCustomHeader = std::function<std::shared_ptr<AppInstaller::Repository::ISource>(const AppInstaller::Repository::SourceDetails&, std::optional<std::string>)>;
         using AddFunctor = std::function<void(AppInstaller::Repository::SourceDetails&)>;
+        using SourceIdentifierFunctor = std::function<std::string(const AppInstaller::Repository::SourceDetails&)>;
         using UpdateFunctor = std::function<void(const AppInstaller::Repository::SourceDetails&)>;
         using RemoveFunctor = std::function<void(const AppInstaller::Repository::SourceDetails&)>;
 
@@ -194,6 +195,8 @@ namespace TestCommon
         // ISourceFactory
         std::string_view TypeName() const override;
         std::shared_ptr<AppInstaller::Repository::ISourceReference> Create(const AppInstaller::Repository::SourceDetails& details) override;
+        std::string GetSourceIdentifier(const AppInstaller::Repository::SourceDetails& details) const override;
+        bool PrepareAdd(AppInstaller::Repository::SourceDetails& details, AppInstaller::IProgressCallback&) override;
         bool Add(AppInstaller::Repository::SourceDetails& details, AppInstaller::IProgressCallback&) override;
         bool Update(const AppInstaller::Repository::SourceDetails& details, AppInstaller::IProgressCallback&) override;
         bool Remove(const AppInstaller::Repository::SourceDetails& details, AppInstaller::IProgressCallback&) override;
@@ -205,6 +208,8 @@ namespace TestCommon
         OpenFunctor OnOpen;
         OpenFunctorWithCustomHeader OnOpenWithCustomHeader;
         AddFunctor OnAdd;
+        AddFunctor OnPrepareAdd;
+        SourceIdentifierFunctor OnGetSourceIdentifier;
         UpdateFunctor OnUpdate;
         RemoveFunctor OnRemove;
     };

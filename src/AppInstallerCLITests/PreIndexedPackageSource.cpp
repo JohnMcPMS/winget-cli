@@ -56,7 +56,7 @@ fs::path GetPathToFileDir()
 std::string GetContents(const fs::path& file)
 {
     REQUIRE(fs::exists(file));
-    std::ifstream stream(file);
+    std::ifstream stream(file, std::ios::binary);
     return ReadEntireStream(stream);
 }
 
@@ -144,7 +144,7 @@ TEST_CASE("PIPS_UpdateSameVersion", "[pips]")
     }
 }
 
-TEST_CASE("PIPS_UpdateNewVersion", "[pips]")
+TEST_CASE("PIPS_UpdateNewVersion", "[pips][SourceIdentity]")
 {
     if (!Runtime::IsRunningAsAdmin())
     {
@@ -830,7 +830,132 @@ namespace
     }
 }
 
-TEST_CASE("PIPS_LocalFile_FullIndex", "[pips][local_file]")
+TEST_CASE("PIPS_PrepareResolvesPublicIdentifier", "[pips][local_file][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    const bool delta = GENERATE(false, true);
+    TestHook::SetSingleExperimentalFeature_Override deltaFeature{ ExperimentalFeature::Feature::DeltaIndex, delta };
+    TestHook::SetSourcePackageTrustValidation_Override trustOverride;
+    TestHook::SetIsRunningAsInteractiveUser_Override interactiveOverride{ false };
+    TestHook::SetDeployedPackageStore_Override deployedOverride{ CreateTestDeployedPackageStore };
+    TestPreIndexedSource source{ { MakeIndexFields(s_Package1Id) } };
+    if (delta)
+    {
+        source.PublishBaseline();
+    }
+    source.AddPackage(MakeIndexFields(s_Package2Id));
+    source.Publish(s_FirstVersion, delta);
+    if (delta)
+    {
+        REQUIRE(fs::remove(source.RemotePathFor(source.Baseline)));
+    }
+    auto details = source.MakeDetails();
+    auto factory = ISourceFactory::GetForType(details.Type);
+    ProgressCallback progress;
+    REQUIRE(factory->PrepareAdd(details, progress));
+    REQUIRE(details.Identifier == source.FullIndexFamilyName);
+    REQUIRE(SourceData{ details.Data }.HasDeltaIdentity() == delta);
+    REQUIRE_FALSE(fs::exists(source.StatePath()));
+    REQUIRE_FALSE(fs::exists(source.DeployedStatePath()));
+    REQUIRE_FALSE(Stream{ Stream::SourcesMetadata }.Get());
+}
+
+TEST_CASE("PIPS_AddKeepsPreparedIdentifier", "[pips][local_file][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    TestHook::SetSingleExperimentalFeature_Override deltaDisabled{ ExperimentalFeature::Feature::DeltaIndex, false };
+    TestHook::SetSourcePackageTrustValidation_Override trustOverride;
+    TestHook::SetIsRunningAsInteractiveUser_Override interactiveOverride{ false };
+    TestHook::SetDeployedPackageStore_Override deployedOverride{ CreateTestDeployedPackageStore };
+    TestPreIndexedSource source{ { MakeIndexFields(s_Package1Id) } };
+    source.Publish(s_FirstVersion);
+    auto details = source.MakeDetails();
+    auto factory = ISourceFactory::GetForType(details.Type);
+    ProgressCallback progress;
+    REQUIRE(factory->PrepareAdd(details, progress));
+    auto identifier = details.Identifier;
+    auto statePath = source.StatePath();
+
+    source.FullIdentityName = "ChangedFullIdentity";
+    source.Publish(s_SecondVersion);
+    REQUIRE_THROWS_HR(factory->Add(details, progress), APPINSTALLER_CLI_ERROR_SOURCE_DATA_INTEGRITY_FAILURE);
+    REQUIRE(details.Identifier == identifier);
+    REQUIRE_FALSE(fs::exists(statePath));
+    REQUIRE_FALSE(fs::exists(source.StatePath()));
+    REQUIRE_FALSE(Stream{ Stream::SourcesMetadata }.Get());
+}
+
+TEST_CASE("PIPS_AddCollisionPreservesPublishedIndex", "[pips][local_file][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    const bool delta = GENERATE(false, true);
+    TestHook::SetSingleExperimentalFeature_Override deltaFeature{ ExperimentalFeature::Feature::DeltaIndex, delta };
+    TestHook::SetSourcePackageTrustValidation_Override trustOverride;
+    TestHook::SetIsRunningAsInteractiveUser_Override interactiveOverride{ false };
+    TestHook::SetDeployedPackageStore_Override deployedOverride{ CreateTestDeployedPackageStore };
+    TestPreIndexedSource source{ { MakeIndexFields(s_Package1Id) } };
+    if (delta)
+    {
+        source.PublishBaseline();
+    }
+    source.AddPackage(MakeIndexFields(s_Package2Id));
+    source.Publish(s_FirstVersion, delta);
+    ProgressCallback progress;
+    REQUIRE(AddSource(source.MakeDetails("Existing"), progress));
+    auto settings = ReadEntireStream(*Stream{ Stream::UserSources }.Get());
+    auto metadata = ReadEntireStream(*Stream{ Stream::SourcesMetadata }.Get());
+    std::map<fs::path, std::string> held;
+    for (const auto& file : fs::directory_iterator(source.StatePath()))
+    {
+        held.emplace(file.path(), GetContents(file.path()));
+    }
+
+    source.AddPackage(MakeIndexFields(s_Package3Id));
+    source.Publish(s_SecondVersion, delta);
+    REQUIRE_THROWS_HR(AddSource(source.MakeDetails("Candidate"), progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == settings);
+    REQUIRE(ReadEntireStream(*Stream{ Stream::SourcesMetadata }.Get()) == metadata);
+    for (const auto& [path, contents] : held)
+    {
+        REQUIRE(GetContents(path) == contents);
+    }
+    REQUIRE(GetSourcePackageIds("Existing") == std::set<std::string>{ s_Package1Id, s_Package2Id });
+}
+
+TEST_CASE("PIPS_LegacyIdentifierCollisionPreservesOtherOwner", "[pips][local_file][delta][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    TestHook::SetSingleExperimentalFeature_Override deltaEnabled{ ExperimentalFeature::Feature::DeltaIndex };
+    TestHook::SetSourcePackageTrustValidation_Override trustOverride;
+    TestHook::SetIsRunningAsInteractiveUser_Override interactiveOverride{ false };
+    TestHook::SetDeployedPackageStore_Override deployedOverride{ CreateTestDeployedPackageStore };
+    TestPreIndexedSource owner{ { MakeIndexFields(s_Package1Id) } };
+    owner.PublishBaseline();
+    owner.AddPackage(MakeIndexFields(s_Package2Id));
+    owner.Publish(s_FirstVersion, true);
+    ProgressCallback progress;
+    REQUIRE(AddSource(owner.MakeDetails("Owner"), progress));
+    auto deltaContents = GetContents(owner.StatePath() / s_DeltaMsixName);
+    auto baselineContents = GetContents(owner.StatePath() / s_BaselineMsixName);
+    auto settings = ReadEntireStream(*Stream{ Stream::UserSources }.Get());
+    settings += "\n  - Name: Legacy\n    Type: Microsoft.PreIndexed.Package\n    Arg: unused\n"
+        "    Identifier: " + owner.FullIndexFamilyName + "\n    IsTombstone: false\n    Data: " + owner.FullIndexFamilyName + "\n";
+    SetSetting(Stream::UserSources, settings);
+
+    owner.AddPackage(MakeIndexFields(s_Package3Id));
+    owner.Publish(s_SecondVersion, true);
+    REQUIRE_FALSE(UpdateSource("Owner", progress));
+    REQUIRE(GetContents(owner.StatePath() / s_DeltaMsixName) == deltaContents);
+    REQUIRE(GetContents(owner.StatePath() / s_BaselineMsixName) == baselineContents);
+
+    REQUIRE(RemoveSource("Legacy", progress));
+    REQUIRE(GetContents(owner.StatePath() / s_DeltaMsixName) == deltaContents);
+    REQUIRE(GetContents(owner.StatePath() / s_BaselineMsixName) == baselineContents);
+    REQUIRE(UpdateSource("Owner", progress));
+    REQUIRE(GetSourcePackageIds("Owner") == std::set<std::string>{ s_Package1Id, s_Package2Id, s_Package3Id });
+}
+
+TEST_CASE("PIPS_LocalFile_FullIndex", "[pips][local_file][SourceIdentity]")
 {
     // Held off explicitly, so that this guards the behavior of a source that is not delta capable
     // rather than whatever the machine running the test happens to have enabled.
@@ -872,7 +997,7 @@ TEST_CASE("PIPS_LocalFile_FullIndex", "[pips][local_file]")
     REQUIRE(!fs::exists(state));
 }
 
-TEST_CASE("PIPS_LocalFile_Delta_Add", "[pips][local_file][delta]")
+TEST_CASE("PIPS_LocalFile_Delta_Add", "[pips][local_file][delta][SourceIdentity]")
 {
     TestHook::SetSingleExperimentalFeature_Override deltaEnabled{ ExperimentalFeature::Feature::DeltaIndex };
     TestHook::SetSourcePackageTrustValidation_Override trustOverride;
@@ -917,7 +1042,7 @@ TEST_CASE("PIPS_LocalFile_Delta_Add", "[pips][local_file][delta]")
     REQUIRE(GetSourcePackageIds(details.Name) == std::set<std::string>{ s_Package1Id, s_Package2Id, s_Package3Id });
 }
 
-TEST_CASE("PIPS_LocalFile_Delta_FeatureDisabledUsesFullIndex", "[pips][local_file][delta]")
+TEST_CASE("PIPS_LocalFile_Delta_FeatureDisabledUsesFullIndex", "[pips][local_file][delta][SourceIdentity]")
 {
     bool explicitUpdate = GENERATE(false, true);
     TestHook::SetSourcePackageTrustValidation_Override trustOverride;
@@ -990,7 +1115,7 @@ TEST_CASE("PIPS_LocalFile_Delta_UpdateKeepsBaseline", "[pips][local_file][delta]
     REQUIRE(GetSourcePackageIds(details.Name) == std::set<std::string>{ s_Package1Id, s_Package2Id, s_Package3Id });
 }
 
-TEST_CASE("PIPS_LocalFile_Delta_FallsBackWhenNoDeltaPublished", "[pips][local_file][delta]")
+TEST_CASE("PIPS_LocalFile_Delta_FallsBackWhenNoDeltaPublished", "[pips][local_file][delta][SourceIdentity]")
 {
     TestHook::SetSingleExperimentalFeature_Override deltaEnabled{ ExperimentalFeature::Feature::DeltaIndex };
     TestHook::SetSourcePackageTrustValidation_Override trustOverride;
@@ -1018,7 +1143,7 @@ TEST_CASE("PIPS_LocalFile_Delta_FallsBackWhenNoDeltaPublished", "[pips][local_fi
     REQUIRE(GetSourcePackageIds(details.Name) == std::set<std::string>{ s_Package1Id });
 }
 
-TEST_CASE("PIPS_LocalFile_Delta_FallsBackWhenBaselineVersionDiffers", "[pips][local_file][delta]")
+TEST_CASE("PIPS_LocalFile_Delta_FallsBackWhenBaselineVersionDiffers", "[pips][local_file][delta][SourceIdentity]")
 {
     TestHook::SetSingleExperimentalFeature_Override deltaEnabled{ ExperimentalFeature::Feature::DeltaIndex };
     TestHook::SetSourcePackageTrustValidation_Override trustOverride;
@@ -1078,7 +1203,7 @@ TEST_CASE("PIPS_LocalFile_Delta_RemoveClearsEverySlot", "[pips][local_file][delt
     REQUIRE(!fs::exists(state));
 }
 
-TEST_CASE("PIPS_LocalFile_Delta_FallbackLeavesNothingOfTheDeltaAttempt", "[pips][local_file][delta]")
+TEST_CASE("PIPS_LocalFile_Delta_FallbackLeavesNothingOfTheDeltaAttempt", "[pips][local_file][delta][SourceIdentity]")
 {
     TestHook::SetSingleExperimentalFeature_Override deltaEnabled{ ExperimentalFeature::Feature::DeltaIndex };
     TestHook::SetSourcePackageTrustValidation_Override trustOverride;
@@ -1370,7 +1495,7 @@ namespace
     };
 }
 
-TEST_CASE("PIPS_StoreSwap_WriteFollowsInteractiveUser", "[pips][local_file][store_swap]")
+TEST_CASE("PIPS_StoreSwap_WriteFollowsInteractiveUser", "[pips][local_file][store_swap][SourceIdentity]")
 {
     StoreSwapTest test;
 

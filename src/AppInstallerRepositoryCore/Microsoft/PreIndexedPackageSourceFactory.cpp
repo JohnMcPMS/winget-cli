@@ -207,7 +207,12 @@ namespace AppInstaller::Repository::Microsoft
                 return std::make_shared<PreIndexedSourceReference>(details);
             }
 
-            bool Add(SourceDetails& details, IProgressCallback& progress) override
+            std::string GetSourceIdentifier(const SourceDetails& details) const override
+            {
+                return details.Identifier.empty() ? SourceData{ details.Data }.SourceIdentity() : details.Identifier;
+            }
+
+            bool PrepareAdd(SourceDetails& details, IProgressCallback& progress) override
             {
                 if (details.Type.empty())
                 {
@@ -220,41 +225,13 @@ namespace AppInstaller::Repository::Microsoft
                     THROW_HR_IF(E_INVALIDARG, details.Type != PreIndexedPackageSourceFactory::Type());
                 }
 
-                // Adding is the only operation that can establish what a source's packages are, so
-                // it is the only one that discovers them and writes the result back.
-                UpdateReport report;
-                UpdateResult result = UpdateResult::Unusable;
-
+                std::optional<std::string> data;
                 if (IsDeltaIndexEnabled())
                 {
                     try
                     {
                         auto form = CreateDeltaIndexForm(details);
-                        auto data = form->DiscoverIdentities(progress);
-
-                        if (data)
-                        {
-                            WriteDiscoveredIdentities(details, data.value());
-
-                            auto store = CreateStore(details);
-                            result = form->Update(*store, false, progress, report);
-
-                            if (report.LearnedIdentities)
-                            {
-                                // The update learned the baseline identity. The full identity
-                                // that the source is keyed on was already known.
-                                WriteDiscoveredIdentities(details, report.LearnedIdentities.value());
-                            }
-
-                            if (result != UpdateResult::Success)
-                            {
-                                // The source is about to settle on the full index instead, and a
-                                // form that was given up on is not something the source will ever
-                                // come back to. Acquiring the full index would not displace the
-                                // delta and baseline packages, so discard them first.
-                                DiscardPackagesOf(details, *store, *form, progress);
-                            }
-                        }
+                        data = form->DiscoverIdentities(progress);
                     }
                     catch (...)
                     {
@@ -264,28 +241,57 @@ namespace AppInstaller::Repository::Microsoft
                         }
 
                         LOG_CAUGHT_EXCEPTION_MSG("Delta discovery failed while adding source: %hs", details.Name.c_str());
+                    }
+                }
+                if (!data)
+                {
+                    auto form = CreateFullIndexForm(details);
+                    auto fullData = form->DiscoverIdentities(progress);
+                    THROW_HR_IF(APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING, !fullData);
+                    data = SourceData{ fullData.value() }.FullIdentity();
+                }
+
+                WriteDiscoveredIdentities(details, data.value());
+                return !progress.IsCancelledBy(CancelReason::Any);
+            }
+
+            bool Add(SourceDetails& details, IProgressCallback& progress) override
+            {
+                THROW_HR_IF(E_INVALIDARG, details.Type != PreIndexedPackageSourceFactory::Type());
+                auto store = CreateStore(details);
+                UpdateReport report;
+                UpdateResult result = UpdateResult::Unusable;
+                if (IsDeltaIndexEnabled() && SourceData{ details.Data }.HasDeltaIdentity())
+                {
+                    try
+                    {
+                        auto form = CreateDeltaIndexForm(details);
+                        result = form->Update(*store, false, progress, report);
+                        if (report.LearnedIdentities)
+                        {
+                            details.Data = report.LearnedIdentities.value();
+                        }
+                        if (result != UpdateResult::Success)
+                        {
+                            DiscardPackagesOf(details, *store, *form, progress);
+                        }
+                    }
+                    catch (...)
+                    {
+                        if (progress.IsCancelledBy(CancelReason::Any))
+                        {
+                            throw;
+                        }
+                        LOG_CAUGHT_EXCEPTION_MSG("Delta acquisition failed while adding source: %hs", details.Name.c_str());
                         result = UpdateResult::Unusable;
                     }
                 }
-
                 if (result == UpdateResult::Unusable)
                 {
-                    // Either the source publishes no delta, or the one it publishes cannot serve
-                    // it. Adding must still succeed, so the full index is acquired instead.
+                    // Full fallback retains the identifier validated before acquisition.
                     report = {};
-
-                    // Nothing of the delta attempt is kept: the source is settling on the full
-                    // index, and Data naming a delta is what would send it back to the other form.
-                    details.Data.clear();
-                    details.Identifier.clear();
-
+                    details.Data = SourceData{ details.Data }.FullIdentity();
                     auto form = CreateFullIndexForm(details);
-                    auto data = form->DiscoverIdentities(progress);
-                    THROW_HR_IF(APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING, !data);
-
-                    WriteDiscoveredIdentities(details, data.value());
-
-                    auto store = CreateStore(details);
                     result = form->Update(*store, false, progress, report);
                 }
 
@@ -368,7 +374,6 @@ namespace AppInstaller::Repository::Microsoft
             {
                 auto identifier = SourceData{ data }.SourceIdentity();
                 ValidateExternalSourceIdentifier(identifier);
-
                 // The identity of the source itself is derived from what it is made of rather
                 // than chosen, so that it is the same every time it is computed. The local state
                 // directory and the cross process lock are both derived from it, which is why it

@@ -59,37 +59,8 @@ namespace
         return TestCatalog::CreateForSource(source);
     }
 
-    struct TrackingIdentityTest
+    struct TrackingIdentityTest : SourceIdentityTestEnvironment
     {
-        GroupPolicyTestOverride Policies;
-        TempDirectory Directory{ "tracking_identity" };
-        struct PathOverrides
-        {
-            std::vector<std::pair<AppInstaller::Runtime::PathName, AppInstaller::Filesystem::PathDetails>> OriginalPaths;
-
-            ~PathOverrides()
-            {
-                for (const auto& [path, details] : OriginalPaths)
-                {
-                    AppInstaller::Runtime::TestHook_SetPathOverride(path, details);
-                }
-            }
-        } Paths;
-
-        TrackingIdentityTest()
-        {
-            using namespace AppInstaller::Runtime;
-            for (auto path : { PathName::LocalState, PathName::StandardSettings, PathName::SecureSettingsForRead, PathName::SecureSettingsForWrite })
-            {
-                Paths.OriginalPaths.emplace_back(path, GetPathDetailsFor(path));
-            }
-            TestHook_SetPathOverride(PathName::LocalState, Directory.GetPath() / "state");
-            TestHook_SetPathOverride(PathName::StandardSettings, Directory.GetPath() / "settings");
-            TestHook_SetPathOverride(PathName::SecureSettingsForRead, Directory.GetPath() / "secure");
-            TestHook_SetPathOverride(PathName::SecureSettingsForWrite, Directory.GetPath() / "secure");
-            SetSetting(AppInstaller::Settings::Stream::UserSources, "Sources:\n");
-        }
-
         Source CreateSource(std::string_view identifier)
         {
             auto source = std::make_shared<TestSource>();

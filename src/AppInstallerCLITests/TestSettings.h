@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #pragma once
 #include "TestCommon.h"
+#include <AppInstallerRuntime.h>
 #include <winget/Settings.h>
 #include <winget/UserSettings.h>
 #include <wil/resource.h>
@@ -70,6 +71,19 @@ namespace TestCommon
         }
 
         void SetState(AppInstaller::Settings::TogglePolicy::Policy policy, AppInstaller::Settings::PolicyState state);
+    };
+
+    struct SourceIdentityTestEnvironment
+    {
+        GroupPolicyTestOverride Policies;
+        TempDirectory Directory{ "source_identity" };
+        struct PathOverrides
+        {
+            std::vector<std::pair<AppInstaller::Runtime::PathName, AppInstaller::Filesystem::PathDetails>> OriginalPaths;
+            ~PathOverrides();
+        } Paths;
+
+        SourceIdentityTestEnvironment();
     };
 
     // Matcher that lets us verify GroupPolicyExceptions.

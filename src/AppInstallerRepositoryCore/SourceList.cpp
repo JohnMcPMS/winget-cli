@@ -236,6 +236,25 @@ namespace AppInstaller::Repository
         {
             return details.IsTombstone || details.Origin == SourceOrigin::Metadata || (!includeHidden && !details.IsVisible);
         }
+
+        bool SameRegistration(const SourceDetails& first, const SourceDetails& second)
+        {
+            return Utility::ICUCaseInsensitiveEquals(first.Name, second.Name) &&
+                Utility::CaseInsensitiveEquals(first.Type, second.Type) && first.Arg == second.Arg &&
+                (first.Identifier == second.Identifier || second.Identifier.empty()) &&
+                first.Data == second.Data;
+        }
+
+        bool IdentifiersOverlap(std::string_view first, std::string_view second)
+        {
+            return !first.empty() && !second.empty() &&
+                (first == second || SourceIdentifiersHaveEquivalentStorage(first, second));
+        }
+
+        bool SameEndpoint(const SourceDetails& first, const SourceDetails& second)
+        {
+            return Utility::CaseInsensitiveEquals(first.Type, second.Type) && first.Arg == second.Arg;
+        }
     }
 
     void SourceDetailsInternal::CopyMetadataFieldsTo(SourceDetailsInternal& target)
@@ -443,6 +462,110 @@ namespace AppInstaller::Repository
         OverwriteMetadata();
     }
 
+    bool SourceList::IsCurrentSource(const SourceDetails& details) const
+    {
+        return std::any_of(m_sourceList.begin(), m_sourceList.end(), [&](const auto& source)
+        {
+            return !ShouldBeHidden(source, true) && source.Origin == details.Origin && SameRegistration(details, source);
+        });
+    }
+
+    void SourceList::RepairSourceIdentifiers(const std::vector<SourceDetails>& repairs)
+    {
+        for (const auto& repair : repairs)
+        {
+            if (repair.Origin == SourceOrigin::User)
+            {
+                ValidateExternalSourceIdentifier(repair.Identifier);
+            }
+        }
+
+        for (size_t i = 0; i < 10; ++i)
+        {
+            bool repaired = false;
+            for (const auto& repair : repairs)
+            {
+                if (repair.Origin != SourceOrigin::User)
+                {
+                    continue;
+                }
+                auto source = GetSource(repair.Name);
+                if (!source || source->Origin != SourceOrigin::User ||
+                    ShouldBeHidden(*source, true) || !source->Identifier.empty() || !SameRegistration(repair, *source))
+                {
+                    continue;
+                }
+                source->Identifier = repair.Identifier;
+                repaired = true;
+            }
+            if (!repaired || SetSourcesByOrigin(SourceOrigin::User, m_sourceList))
+            {
+                return;
+            }
+            OverwriteSourceList();
+            OverwriteMetadata();
+        }
+
+        AICLI_LOG(Repo, Error, << "Too many attempts to repair source identifiers");
+        THROW_HR(E_UNEXPECTED);
+    }
+
+    void SourceList::ValidateSourceIdentity(const SourceDetails& details, bool existingSource) const
+    {
+        ValidateExternalSourceIdentifier(details.Identifier);
+        for (const auto& source : m_sourceList)
+        {
+            if (ShouldBeHidden(source, true) || (existingSource && SameRegistration(details, source)))
+            {
+                continue;
+            }
+            const auto& identifier = source.Identifier;
+            if (!existingSource && identifier.empty())
+            {
+                AICLI_LOG(Repo, Error, << "Cannot establish source identity; identifier missing for " << source.Name);
+                THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING);
+            }
+            if (IdentifiersOverlap(details.Identifier, identifier))
+            {
+                AICLI_LOG(Repo, Error, << "Source identity conflict: " << details.Name << " [" << details.Identifier << "] and " << source.Name);
+                THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+            }
+        }
+        for (auto known : { WellKnownSource::WinGet, WellKnownSource::MicrosoftStore, WellKnownSource::DesktopFrameworks, WellKnownSource::WinGetFont })
+        {
+            auto source = GetWellKnownSourceDetailsInternal(known);
+            if (IdentifiersOverlap(details.Identifier, source.Identifier) &&
+                !(SameEndpoint(details, source) && details.Identifier == source.Identifier))
+            {
+                AICLI_LOG(Repo, Error, << "Source claims protected identity: " << details.Name << " and " << source.Name);
+                THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+            }
+        }
+    }
+
+    bool SourceList::IsSourceIdentityShared(const SourceDetails& details) const
+    {
+        const auto& identifier = details.Identifier;
+        for (const auto& source : m_sourceList)
+        {
+            if (!ShouldBeHidden(source, true) && !SameRegistration(details, source) &&
+                IdentifiersOverlap(identifier, source.Identifier))
+            {
+                return true;
+            }
+        }
+        for (auto known : { WellKnownSource::WinGet, WellKnownSource::MicrosoftStore, WellKnownSource::DesktopFrameworks, WellKnownSource::WinGetFont })
+        {
+            auto source = GetWellKnownSourceDetailsInternal(known);
+            if (IdentifiersOverlap(identifier, source.Identifier) &&
+                !(SameEndpoint(details, source) && identifier == source.Identifier))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::vector<std::reference_wrapper<SourceDetailsInternal>> SourceList::GetCurrentSourceRefs(bool includeHidden)
     {
         std::vector<std::reference_wrapper<SourceDetailsInternal>> result;
@@ -505,6 +628,7 @@ namespace AppInstaller::Repository
 
     void SourceList::AddSource(const SourceDetailsInternal& details)
     {
+        ValidateExternalSourceIdentifier(details.Identifier);
         bool sourcesSet = false;
 
         for (size_t i = 0; !sourcesSet && i < 10; ++i)
@@ -512,6 +636,8 @@ namespace AppInstaller::Repository
             auto itr = FindSource(details.Name, true);
             THROW_HR_IF(APPINSTALLER_CLI_ERROR_SOURCE_NAME_ALREADY_EXISTS,
                 itr != m_sourceList.end() && itr->Origin != SourceOrigin::Metadata && !itr->IsTombstone);
+
+            ValidateSourceIdentity(details);
 
             // Erase the source's entry if applicable
             if (itr != m_sourceList.end())
@@ -553,6 +679,11 @@ namespace AppInstaller::Repository
                 {
                     THROW_HR_MSG(E_UNEXPECTED, "Default source not in SourceList");
                 }
+                if (!SameRegistration(details, *target) || target->Origin != details.Origin)
+                {
+                    AICLI_LOG(Repo, Error, << "Source registration changed before removal: " << details.Name);
+                    THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+                }
 
                 if (!target->IsTombstone)
                 {
@@ -571,6 +702,11 @@ namespace AppInstaller::Repository
                 {
                     // Assumed that an update to the sources removed it first
                     return;
+                }
+                if (!SameRegistration(details, *target) || target->Origin != details.Origin)
+                {
+                    AICLI_LOG(Repo, Error, << "Source registration changed before removal: " << details.Name);
+                    THROW_HR(APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
                 }
 
                 // If this is an override of a default source, turn this into a tombstone instead of removing it.

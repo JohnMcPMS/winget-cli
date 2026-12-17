@@ -11,6 +11,8 @@
 #include <AppInstallerStrings.h>
 #include <AppInstallerErrors.h>
 #include <winget/Settings.h>
+#include <SourceList.h>
+#include <Microsoft/ConfigurableTestSourceFactory.h>
 
 using namespace TestCommon;
 using namespace AppInstaller;
@@ -60,6 +62,7 @@ Sources:
 constexpr std::string_view s_SingleSource = R"(
 Sources:
   - Name: testName
+    Identifier: testName
     Type: testType
     Arg: testArg
     Data: testData
@@ -114,11 +117,13 @@ Sources:
 constexpr std::string_view s_DoubleSource = R"(
 Sources:
   - Name: testName
+    Identifier: testName
     Type: testType
     Arg: testArg
     Data: testData
     IsTombstone: false
   - Name: testName2
+    Identifier: testName2
     Type: testType
     Arg: testArg2
     Data: testData2
@@ -136,18 +141,21 @@ Sources:
 constexpr std::string_view s_ThreeSources = R"(
 Sources:
   - Name: testName
+    Identifier: testName
     Type: testType
     Arg: testArg
     Data: testData
     IsTombstone: false
     Priority: 1
   - Name: testName2
+    Identifier: testName2
     Type: testType2
     Arg: testArg2
     Data: testData2
     IsTombstone: false
     Priority: 5
   - Name: testName3
+    Identifier: testName3
     Type: testType3
     Arg: testArg3
     Data: testData3
@@ -191,11 +199,13 @@ Sources:
 constexpr std::string_view s_TwoSource_AggregateSourceTest = R"(
 Sources:
   - Name: winget
+    Identifier: winget
     Type: testType
     Arg: testArg
     Data: testData
     IsTombstone: false
   - Name: msstore
+    Identifier: msstore
     Type: testType
     Arg: testArg
     Data: testData
@@ -214,6 +224,7 @@ Sources:
 constexpr std::string_view s_UserSourceNamedLikeDefault = R"(
 Sources:
   - Name: winget
+    Identifier: winget
     Type: testType
     Arg: testArg
     Data: testData
@@ -223,6 +234,7 @@ Sources:
 constexpr std::string_view s_SingleSource_AllProperties= R"(
 Sources:
   - Name: testName
+    Identifier: testName
     Type: testType
     Arg: testArg
     Data: testData
@@ -443,7 +455,7 @@ TEST_CASE("RepoSources_DefaultSourceOverride", "[sources]")
     REQUIRE(afterOverride[0].Priority == 12);
 }
 
-TEST_CASE("RepoSources_SingleSource", "[sources]")
+TEST_CASE("RepoSources_SingleSource", "[sources][SourceIdentity]")
 {
     SetSetting(Stream::UserSources, s_SingleSource);
     RemoveSetting(Stream::SourcesMetadata);
@@ -461,7 +473,7 @@ TEST_CASE("RepoSources_SingleSource", "[sources]")
     RequireDefaultSourcesAt(sources, 1);
 }
 
-TEST_CASE("RepoSources_SingleSource_AllProperties", "[sources]")
+TEST_CASE("RepoSources_SingleSource_AllProperties", "[sources][SourceIdentity]")
 {
     SetSetting(Stream::UserSources, s_SingleSource_AllProperties);
     RemoveSetting(Stream::SourcesMetadata);
@@ -483,7 +495,7 @@ TEST_CASE("RepoSources_SingleSource_AllProperties", "[sources]")
     RequireDefaultSourcesAt(sources, 1);
 }
 
-TEST_CASE("RepoSources_ThreeSources", "[sources]")
+TEST_CASE("RepoSources_ThreeSources", "[sources][SourceIdentity]")
 {
     GroupPolicyTestOverride policies;
     policies.SetState(TogglePolicy::Policy::ExperimentalFeatures, GENERATE(PolicyState::NotConfigured, PolicyState::Disabled));
@@ -523,6 +535,425 @@ TEST_CASE("RepoSources_MissingField", "[sources]")
     SetSetting(Stream::UserSources, s_SingleSource_MissingArg);
 
     REQUIRE_NOTHROW(GetSources());
+}
+
+TEST_CASE("RepoSources_AddIdentifierCollision", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    const std::string existingIdentifier = GENERATE("SourceIdentity", "sourceidentity", "source:name", "*Internal", "source-\xC3\x84");
+    const std::string candidateIdentifier = existingIdentifier == "source:name" ? "source_name" :
+        existingIdentifier == "*Internal" ? "_Internal" :
+        existingIdentifier == "source-\xC3\x84" ? "source-\xC3\xA4" : "SourceIdentity";
+    CAPTURE(existingIdentifier, candidateIdentifier);
+    std::ostringstream settings;
+    settings << "Sources:\n  - Name: Existing\n    Type: Microsoft.Rest\n    Arg: https://existing.test\n"
+        "    Data: \"\"\n    Identifier: \"" << existingIdentifier << "\"\n    IsTombstone: false\n";
+    SetSetting(Stream::UserSources, settings.str());
+    SetSetting(Stream::SourcesMetadata, s_SingleSourceMetadata);
+
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    auto cleanup = wil::scope_exit([] { TestHook_ClearSourceFactoryOverrides(); });
+    bool published = false;
+    factory.OnPrepareAdd = [&](SourceDetails& details) { details.Identifier = candidateIdentifier; };
+    factory.OnAdd = [&](SourceDetails&) { published = true; };
+    TestHook_SetSourceFactoryOverride("candidateType", factory);
+    SourceDetails candidate;
+    candidate.Name = "Candidate";
+    candidate.Type = "candidateType";
+    candidate.Arg = "candidateArg";
+    ProgressCallback progress;
+
+    REQUIRE_THROWS_HR(AddSource(candidate, progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    REQUIRE_FALSE(published);
+    REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == settings.str());
+    REQUIRE(ReadEntireStream(*Stream{ Stream::SourcesMetadata }.Get()) == s_SingleSourceMetadata);
+}
+
+TEST_CASE("RepoSources_ProtectedIdentity", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    auto known = GENERATE(WellKnownSource::WinGet, WellKnownSource::MicrosoftStore, WellKnownSource::DesktopFrameworks, WellKnownSource::WinGetFont);
+    const bool disabledByPolicy = GENERATE(false, true);
+    if (disabledByPolicy)
+    {
+        environment.Policies.SetState(TogglePolicy::Policy::DefaultSource, PolicyState::Disabled);
+        environment.Policies.SetState(TogglePolicy::Policy::MSStoreSource, PolicyState::Disabled);
+        environment.Policies.SetState(TogglePolicy::Policy::FontSource, PolicyState::Disabled);
+    }
+    SetSetting(Stream::UserSources, s_DefaultSourcesTombstoned);
+    SourceList sourceList;
+    auto protectedSource = GetWellKnownSourceDetailsInternal(known);
+    SourceDetails candidate;
+    candidate.Name = "Candidate";
+    candidate.Type = "candidateType";
+    candidate.Arg = "candidateArg";
+
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    auto cleanup = wil::scope_exit([] { TestHook_ClearSourceFactoryOverrides(); });
+    bool published = false;
+    factory.OnPrepareAdd = [&](SourceDetails& details) { details.Identifier = protectedSource.Identifier; };
+    factory.OnAdd = [&](SourceDetails&) { published = true; };
+    TestHook_SetSourceFactoryOverride(candidate.Type, factory);
+    ProgressCallback progress;
+    REQUIRE_THROWS_HR(AddSource(candidate, progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    REQUIRE_FALSE(published);
+
+    if (known != WellKnownSource::DesktopFrameworks)
+    {
+        protectedSource.Name = "Replacement";
+        protectedSource.Origin = SourceOrigin::User;
+        REQUIRE_NOTHROW(sourceList.ValidateSourceIdentity(protectedSource));
+        REQUIRE_FALSE(sourceList.IsSourceIdentityShared(protectedSource));
+    }
+}
+
+TEST_CASE("RepoSources_PolicyAndLegacyIdentity", "[sources][groupPolicy][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    SourceDetails candidate;
+    candidate.Name = "Candidate";
+    candidate.Type = "candidateType";
+    candidate.Arg = "candidateArg";
+    candidate.Identifier = "SharedIdentity";
+    HRESULT expected = APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT;
+    bool repairExpected = false;
+    SECTION("Group policy ownership")
+    {
+        SourceFromPolicy policy;
+        policy.Name = "Policy";
+        policy.Type = "Microsoft.Rest";
+        policy.Arg = "https://policy.test";
+        policy.Identifier = candidate.Identifier;
+        environment.Policies.SetState(TogglePolicy::Policy::AdditionalSources, PolicyState::Enabled);
+        environment.Policies.SetValue<ValuePolicy::AdditionalSources>({ policy });
+    }
+    SECTION("Legacy preindexed identity is repaired without updating source data")
+    {
+        SetSetting(Stream::UserSources, "Sources:\n  - Name: Legacy\n    Type: Microsoft.PreIndexed.Package\n"
+            "    Arg: unused\n    Data: SharedIdentity\n    IsTombstone: false\n");
+        repairExpected = true;
+    }
+    SECTION("Missing policy identity is not repaired")
+    {
+        SourceFromPolicy policy;
+        policy.Name = "Policy";
+        policy.Type = "Microsoft.PreIndexed.Package";
+        policy.Arg = "unused";
+        policy.Data = candidate.Identifier;
+        environment.Policies.SetState(TogglePolicy::Policy::AdditionalSources, PolicyState::Enabled);
+        environment.Policies.SetValue<ValuePolicy::AdditionalSources>({ policy });
+        expected = APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING;
+    }
+    SECTION("Unresolved legacy REST source blocks an unprovable assignment")
+    {
+        SetSetting(Stream::UserSources, "Sources:\n  - Name: Legacy\n    Type: Microsoft.Rest\n"
+            "    Arg: https://legacy.test\n    Data: \"\"\n    IsTombstone: false\n");
+        expected = APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING;
+    }
+    SECTION("Unsupported source type still owns its saved identifier")
+    {
+        SetSetting(Stream::UserSources, "Sources:\n  - Name: Unsupported\n    Type: Unsupported.Type\n"
+            "    Arg: unused\n    Data: \"\"\n    Identifier: SharedIdentity\n    IsTombstone: false\n");
+    }
+
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    auto cleanup = wil::scope_exit([] { TestHook_ClearSourceFactoryOverrides(); });
+    bool published = false;
+    factory.OnPrepareAdd = [&](SourceDetails& details) { details.Identifier = candidate.Identifier; };
+    factory.OnAdd = [&](SourceDetails&) { published = true; };
+    TestHook_SetSourceFactoryOverride(candidate.Type, factory);
+    ProgressCallback progress;
+    auto settingsBefore = ReadEntireStream(*Stream{ Stream::UserSources }.Get());
+    REQUIRE_THROWS_HR(AddSource(candidate, progress), expected);
+    REQUIRE_FALSE(published);
+    if (repairExpected)
+    {
+        SourceList repaired;
+        auto legacy = repaired.GetCurrentSource("Legacy");
+        REQUIRE(legacy != nullptr);
+        REQUIRE(legacy->Identifier == candidate.Identifier);
+        REQUIRE(legacy->Data == candidate.Identifier);
+    }
+    else
+    {
+        REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == settingsBefore);
+    }
+}
+
+TEST_CASE("RepoSources_RepairSourceIdentifiersRetry", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    const std::string change = GENERATE("unchanged", "changed", "removed", "identified");
+    CAPTURE(change);
+    std::string authoritative = "  - Name: Authoritative\n    Type: legacyType\n    Arg: unused\n"
+        "    Data: untouched\n    Identifier: SavedIdentity\n    IsTombstone: false\n";
+    SetSetting(Stream::UserSources, "Sources:\n  - Name: Legacy\n    Type: legacyType\n"
+        "    Arg: unused\n    Data: OriginalIdentity\n    IsTombstone: false\n" + authoritative);
+    std::string changedSettings = "Sources:\n";
+    if (change != "removed")
+    {
+        changedSettings += "  - Name: Legacy\n    Type: legacyType\n"
+            "    Arg: unused\n    Data: " + std::string{ change == "changed" ? "ChangedIdentity" : "OriginalIdentity" } +
+            "\n    IsTombstone: false\n";
+        if (change == "identified")
+        {
+            changedSettings += "    Identifier: ConcurrentIdentity\n";
+        }
+    }
+    changedSettings += authoritative + "  - Name: Concurrent\n    Type: otherType\n    Arg: unused\n"
+        "    Data: opaque\n    Identifier: SharedIdentity\n    IsTombstone: false\n";
+    std::string metadata = "Sources:\n  - Name: Legacy\n    LastUpdate: 100\n";
+    SetSetting(Stream::SourcesMetadata, metadata);
+
+    TestSourceFactory legacyFactory{ SourcesTestSource::Create };
+    int resolutions = 0;
+    legacyFactory.OnGetSourceIdentifier = [&](const SourceDetails& details)
+    {
+        if (++resolutions == 1)
+        {
+            SetSetting(Stream::UserSources, changedSettings);
+        }
+        return details.Data;
+    };
+    TestHook_SetSourceFactoryOverride("legacyType", legacyFactory);
+    TestSourceFactory candidateFactory{ SourcesTestSource::Create };
+    bool published = false;
+    candidateFactory.OnPrepareAdd = [](SourceDetails& details) { details.Identifier = "SharedIdentity"; };
+    candidateFactory.OnAdd = [&](SourceDetails&) { published = true; };
+    TestHook_SetSourceFactoryOverride("candidateType", candidateFactory);
+    Source candidate{ "Candidate", "unused", "candidateType", SourceTrustLevel::None, {} };
+    ProgressCallback progress;
+
+    HRESULT expected = change == "changed" ? APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING : APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT;
+    REQUIRE_THROWS_HR(candidate.Add(progress), expected);
+    REQUIRE_FALSE(published);
+    SourceList repaired;
+    auto legacy = repaired.GetCurrentSource("Legacy");
+    if (change == "removed")
+    {
+        REQUIRE(legacy == nullptr);
+    }
+    else
+    {
+        REQUIRE(legacy != nullptr);
+        REQUIRE(legacy->Identifier == (change == "changed" ? "" :
+            change == "identified" ? "ConcurrentIdentity" : "OriginalIdentity"));
+        REQUIRE(legacy->Data == (change == "changed" ? "ChangedIdentity" : "OriginalIdentity"));
+    }
+    if (change != "unchanged")
+    {
+        REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == changedSettings);
+    }
+    auto saved = repaired.GetCurrentSource("Authoritative");
+    REQUIRE(saved != nullptr);
+    REQUIRE(saved->Identifier == "SavedIdentity");
+    REQUIRE(saved->Data == "untouched");
+    auto concurrent = repaired.GetCurrentSource("Concurrent");
+    REQUIRE(concurrent != nullptr);
+    REQUIRE(concurrent->Identifier == "SharedIdentity");
+    REQUIRE(ReadEntireStream(*Stream{ Stream::SourcesMetadata }.Get()) == metadata);
+}
+
+TEST_CASE("RepoSources_RepairSourceIdentifiersRejectsInvalidIdentifier", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    const std::string settings = "Sources:\n  - Name: Legacy\n    Type: legacyType\n"
+        "    Arg: unused\n    Data: OriginalIdentity\n    IsTombstone: false\n";
+    SetSetting(Stream::UserSources, settings);
+    SourceList sourceList;
+    auto legacy = sourceList.GetCurrentSource("Legacy");
+    REQUIRE(legacy != nullptr);
+    SourceDetails repair = *legacy;
+    repair.Identifier = "invalid/source";
+
+    REQUIRE_THROWS_HR(sourceList.RepairSourceIdentifiers({ repair }), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    REQUIRE(sourceList.GetCurrentSource("Legacy")->Identifier.empty());
+    REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == settings);
+    REQUIRE_FALSE(Stream{ Stream::SourcesMetadata }.Get());
+}
+
+TEST_CASE("RepoSources_IdentifierCollisionOnSettingsRetry", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    auto cleanup = wil::scope_exit([] { TestHook_ClearSourceFactoryOverrides(); });
+    factory.OnPrepareAdd = [](SourceDetails& details) { details.Identifier = "SharedIdentity"; };
+    std::string changedSettings = "Sources:\n  - Name: Concurrent\n    Type: Microsoft.Rest\n"
+        "    Arg: https://concurrent.test\n    Data: \"\"\n    Identifier: SharedIdentity\n    IsTombstone: false\n";
+    factory.OnAdd = [&](SourceDetails&) { SetSetting(Stream::UserSources, changedSettings); };
+    TestHook_SetSourceFactoryOverride("candidateType", factory);
+    SourceDetails candidate;
+    candidate.Name = "Candidate";
+    candidate.Type = "candidateType";
+    candidate.Arg = "candidateArg";
+    ProgressCallback progress;
+    REQUIRE_THROWS_HR(AddSource(candidate, progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == changedSettings);
+    REQUIRE_FALSE(Stream{ Stream::SourcesMetadata }.Get());
+}
+
+TEST_CASE("RepoSources_PreparationPreservesEstablishedIdentity", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    std::string type{ AppInstaller::Repository::Microsoft::ConfigurableTestSourceFactory::Type() };
+    Source candidate{ "Candidate", "{}", type, SourceTrustLevel::None, {} };
+    auto identifier = candidate.GetIdentifier();
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    bool published = false;
+    factory.OnPrepareAdd = [](SourceDetails& details) { details.Identifier = "ChangedIdentity"; };
+    factory.OnAdd = [&](SourceDetails&) { published = true; };
+    TestHook_SetSourceFactoryOverride(type, factory);
+    ProgressCallback progress;
+
+    REQUIRE_THROWS_HR(candidate.Add(progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    REQUIRE(candidate.GetIdentifier() == identifier);
+    REQUIRE_FALSE(published);
+    REQUIRE(SourceList{}.GetSource("Candidate") == nullptr);
+}
+
+TEST_CASE("RepoSources_UpdateIdentifierCollision", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    const bool background = GENERATE(false, true);
+    SetSetting(Stream::UserSources, "Sources:\n  - Name: Owner\n    Type: candidateType\n    Arg: owner\n"
+        "    Data: \"\"\n    Identifier: SharedIdentity\n    IsTombstone: false\n"
+        "  - Name: Other\n    Type: Microsoft.Rest\n    Arg: https://other.test\n"
+        "    Data: \"\"\n    Identifier: sharedidentity\n    IsTombstone: false\n");
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    bool updated = false;
+    factory.ShouldUpdateBeforeOpenResult = background;
+    factory.OnUpdate = [&](const SourceDetails&) { updated = true; };
+    TestHook_SetSourceFactoryOverride("candidateType", factory);
+    Source owner{ "Owner" };
+    ProgressCallback progress;
+
+    auto failures = background ? owner.Open(progress) : owner.Update(progress);
+    REQUIRE(failures.size() == 1);
+    REQUIRE(failures[0].Name == "Owner");
+    REQUIRE_FALSE(updated);
+    REQUIRE_FALSE(Stream{ Stream::SourcesMetadata }.Get());
+}
+
+TEST_CASE("RepoSources_ChangedLegacyIdentityOnSettingsRetry", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    SetSetting(Stream::UserSources, "Sources:\n  - Name: Legacy\n    Type: Microsoft.PreIndexed.Package\n"
+        "    Arg: unused\n    Data: OriginalIdentity\n    IsTombstone: false\n");
+    std::string changedSettings = "Sources:\n  - Name: Legacy\n    Type: Microsoft.PreIndexed.Package\n"
+        "    Arg: unused\n    Data: SharedIdentity\n    IsTombstone: false\n";
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    factory.OnPrepareAdd = [](SourceDetails& details) { details.Identifier = "SharedIdentity"; };
+    factory.OnAdd = [&](SourceDetails&) { SetSetting(Stream::UserSources, changedSettings); };
+    TestHook_SetSourceFactoryOverride("candidateType", factory);
+    Source candidate{ "Candidate", "unused", "candidateType", SourceTrustLevel::None, {} };
+    ProgressCallback progress;
+
+    REQUIRE_THROWS_HR(candidate.Add(progress), APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING);
+    REQUIRE(ReadEntireStream(*Stream{ Stream::UserSources }.Get()) == changedSettings);
+    REQUIRE_FALSE(Stream{ Stream::SourcesMetadata }.Get());
+}
+
+TEST_CASE("RepoSources_RemoveLegacyDuplicatePreservesOtherOwner", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    SetSetting(Stream::UserSources, "Sources:\n  - Name: First\n    Type: candidateType\n    Arg: first\n"
+        "    Data: \"\"\n    Identifier: SharedIdentity\n    IsTombstone: false\n"
+        "  - Name: Second\n    Type: candidateType\n    Arg: second\n"
+        "    Data: \"\"\n    Identifier: SharedIdentity\n    IsTombstone: false\n");
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    auto cleanup = wil::scope_exit([] { TestHook_ClearSourceFactoryOverrides(); });
+    bool removed = false;
+    factory.OnRemove = [&](const SourceDetails&) { removed = true; };
+    TestHook_SetSourceFactoryOverride("candidateType", factory);
+    ProgressCallback progress;
+    REQUIRE(RemoveSource("First", progress));
+    REQUIRE_FALSE(removed);
+    REQUIRE(SourceList{}.GetSource("First") == nullptr);
+    REQUIRE(SourceList{}.GetSource("Second") != nullptr);
+    REQUIRE(RemoveSource("Second", progress));
+    REQUIRE(removed);
+    SourceDetails replacement;
+    replacement.Name = "Replacement";
+    replacement.Type = "candidateType";
+    replacement.Arg = "replacement";
+    factory.OnPrepareAdd = [](SourceDetails& details) { details.Identifier = "SharedIdentity"; };
+    REQUIRE(AddSource(replacement, progress));
+}
+
+TEST_CASE("RepoSources_AddRequiresResolvedIdentifier", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    SourceList sources;
+    SourceDetailsInternal candidate;
+    candidate.Name = "Candidate";
+    candidate.Type = "Microsoft.PreIndexed.Package";
+    candidate.Arg = "unused";
+    candidate.Data = "PackageIdentity";
+    candidate.Origin = SourceOrigin::User;
+    REQUIRE_THROWS_HR(sources.AddSource(candidate), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_INVALID);
+    REQUIRE(SourceList{}.GetSource(candidate.Name) == nullptr);
+}
+
+TEST_CASE("RepoSources_ConfigurableTestSourceExternalIdentity", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    auto type = AppInstaller::Repository::Microsoft::ConfigurableTestSourceFactory::Type();
+    Source first{ "First", "{}", type, SourceTrustLevel::None, {} };
+    Source second{ "Second", "{}", type, SourceTrustLevel::None, {} };
+    ProgressCallback progress;
+    REQUIRE(first.Add(progress));
+    REQUIRE(second.Add(progress));
+
+    Source firstReopened{ "First" };
+    Source secondReopened{ "Second" };
+    REQUIRE(CheckExternalSourceIdentifier(first.GetIdentifier()));
+    REQUIRE(CheckExternalSourceIdentifier(second.GetIdentifier()));
+    REQUIRE(first.GetIdentifier() != second.GetIdentifier());
+    REQUIRE(firstReopened.GetIdentifier() == first.GetIdentifier());
+    REQUIRE(secondReopened.GetIdentifier() == second.GetIdentifier());
+}
+
+TEST_CASE("RepoSources_IdentifierValidationTreatsDataAsOpaque", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    SetSetting(Stream::UserSources, "Sources:\n  - Name: Existing\n    Type: Microsoft.PreIndexed.Package\n"
+        "    Arg: unused\n    Identifier: ExistingIdentity\n    Data: '{not-json'\n    IsTombstone: false\n");
+    SourceList sources;
+    SourceDetails candidate;
+    candidate.Name = "Candidate";
+    candidate.Type = "Microsoft.PreIndexed.Package";
+    candidate.Arg = "unused";
+    candidate.Identifier = "CandidateIdentity";
+    candidate.Data = "{also-not-json";
+
+    REQUIRE_NOTHROW(sources.ValidateSourceIdentity(candidate));
+    candidate.Identifier = "ExistingIdentity";
+    REQUIRE_THROWS_HR(sources.ValidateSourceIdentity(candidate), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+}
+
+TEST_CASE("RepoSources_StaleRemovalPreservesReplacement", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    TestSourceFactory factory{ SourcesTestSource::Create };
+    auto cleanup = wil::scope_exit([] { TestHook_ClearSourceFactoryOverrides(); });
+    bool removed = false;
+    factory.OnRemove = [&](const SourceDetails&) { removed = true; };
+    TestHook_SetSourceFactoryOverride("candidateType", factory);
+    SourceDetails details;
+    details.Name = "Candidate";
+    details.Type = "candidateType";
+    details.Arg = "original";
+    ProgressCallback progress;
+    REQUIRE(AddSource(details, progress));
+    Source stale{ details.Name };
+    REQUIRE(RemoveSource(details.Name, progress));
+    details.Arg = "replacement";
+    REQUIRE(AddSource(details, progress));
+    removed = false;
+
+    REQUIRE_THROWS_HR(stale.Remove(progress), APPINSTALLER_CLI_ERROR_SOURCE_IDENTIFIER_CONFLICT);
+    REQUIRE_FALSE(removed);
+    REQUIRE(SourceList{}.GetSource(details.Name) != nullptr);
 }
 
 TEST_CASE("RepoSources_AddSource", "[sources]")
@@ -770,7 +1201,7 @@ TEST_CASE("RepoSources_RemoveDefaultSource", "[sources]")
     REQUIRE(sources.size() == c_DefaultSourceCount - 1);
 }
 
-TEST_CASE("RepoSources_UpdateOnOpen", "[sources]")
+TEST_CASE("RepoSources_UpdateOnOpen", "[sources][SourceIdentity]")
 {
     using namespace std::chrono_literals;
 
@@ -804,7 +1235,7 @@ TEST_CASE("RepoSources_UpdateOnOpen", "[sources]")
     REQUIRE(sources[0].LastUpdateTime != ConvertUnixEpochToSystemClock(0));
 }
 
-TEST_CASE("RepoSources_DropSourceByName", "[sources]")
+TEST_CASE("RepoSources_DropSourceByName", "[sources][SourceIdentity]")
 {
     SetSetting(Stream::UserSources, s_ThreeSources);
     SetSetting(Stream::SourcesMetadata, s_ThreeSourcesMetadata);
@@ -831,7 +1262,17 @@ TEST_CASE("RepoSources_DropSourceByName", "[sources]")
     }
 }
 
-TEST_CASE("RepoSources_DropAllSources", "[sources]")
+TEST_CASE("RepoSources_DropMalformedLegacySource", "[sources][SourceIdentity]")
+{
+    SourceIdentityTestEnvironment environment;
+    SetSetting(Stream::UserSources, "Sources:\n  - Name: Legacy\n    Type: Microsoft.PreIndexed.Package\n"
+        "    Arg: unused\n    Data: '{broken'\n    IsTombstone: false\n");
+
+    REQUIRE(Source::DropSource("Legacy"));
+    REQUIRE(SourceList{}.GetSource("Legacy") == nullptr);
+}
+
+TEST_CASE("RepoSources_DropAllSources", "[sources][SourceIdentity]")
 {
     SetSetting(Stream::UserSources, s_ThreeSources);
 
@@ -920,7 +1361,7 @@ TEST_CASE("RepoSources_DropDefaultSourceOverrideByName", "[sources]")
     REQUIRE(fontAfter->LastUpdateTime == ConvertUnixEpochToSystemClock(0));
 }
 
-TEST_CASE("RepoSources_SearchAcrossMultipleSources", "[sources]")
+TEST_CASE("RepoSources_SearchAcrossMultipleSources", "[sources][SourceIdentity]")
 {
     TestHook_ClearSourceFactoryOverrides();
     TestSourceFactory factory{ SourcesTestSource::Create };
@@ -954,7 +1395,7 @@ TEST_CASE("RepoSources_SearchAcrossMultipleSources", "[sources]")
     REQUIRE((result.Matches[2].MatchCriteria.Type == MatchType::Exact && result.Matches[2].MatchCriteria.Field == PackageMatchField::Name));
 }
 
-TEST_CASE("RepoSources_GroupPolicy_DefaultSource", "[sources][groupPolicy]")
+TEST_CASE("RepoSources_GroupPolicy_DefaultSource", "[sources][groupPolicy][SourceIdentity]")
 {
     WHEN("Default source is disabled")
     {
@@ -1081,7 +1522,7 @@ TEST_CASE("RepoSources_GroupPolicy_DefaultSource", "[sources][groupPolicy]")
     }
 }
 
-TEST_CASE("RepoSources_GroupPolicy_AdditionalSources", "[sources][groupPolicy]")
+TEST_CASE("RepoSources_GroupPolicy_AdditionalSources", "[sources][groupPolicy][SourceIdentity]")
 {
     WHEN("Additional sources are enabled")
     {
@@ -1258,7 +1699,7 @@ TEST_CASE("RepoSources_GroupPolicy_AdditionalSources", "[sources][groupPolicy]")
     }
 }
 
-TEST_CASE("RepoSources_GroupPolicy_AllowedSources", "[sources][groupPolicy]")
+TEST_CASE("RepoSources_GroupPolicy_AllowedSources", "[sources][groupPolicy][SourceIdentity]")
 {
     WHEN("Allowed sources are enabled")
     {
@@ -1281,11 +1722,11 @@ TEST_CASE("RepoSources_GroupPolicy_AllowedSources", "[sources][groupPolicy]")
 
             bool addCalledOnFactory = false;
             TestSourceFactory factory{ SourcesTestSource::Create };
+            factory.OnPrepareAdd = [&](SourceDetails& sd) { sd.Identifier = policySource.Identifier; };
             factory.OnAdd = [&](SourceDetails& sd)
             {
                 addCalledOnFactory = true;
                 sd.Data = policySource.Data;
-                sd.Identifier = policySource.Identifier;
             };
             TestHook_SetSourceFactoryOverride(policySource.Type, factory);
 
@@ -1381,7 +1822,7 @@ TEST_CASE("RepoSources_GroupPolicy_AllowedSources", "[sources][groupPolicy]")
     }
 }
 
-TEST_CASE("RepoSources_OpenMultipleWithSingleFailure", "[sources]")
+TEST_CASE("RepoSources_OpenMultipleWithSingleFailure", "[sources][SourceIdentity]")
 {
     TestHook_ClearSourceFactoryOverrides();
     TestSourceFactory factory{ FailingSourcesTestSource::CreateFailWinget };
@@ -1412,7 +1853,7 @@ TEST_CASE("RepoSources_OpenMultipleWithSingleFailure", "[sources]")
     REQUIRE(openFailure == FailingSourcesTestSource::FailingHR);
 }
 
-TEST_CASE("RepoSources_OpenMultipleWithTotalFailure", "[sources]")
+TEST_CASE("RepoSources_OpenMultipleWithTotalFailure", "[sources][SourceIdentity]")
 {
     TestHook_ClearSourceFactoryOverrides();
     TestSourceFactory factory{ FailingSourcesTestSource::CreateFailAll };
@@ -1424,7 +1865,7 @@ TEST_CASE("RepoSources_OpenMultipleWithTotalFailure", "[sources]")
     REQUIRE_THROWS_HR(OpenSource("", progress), APPINSTALLER_CLI_ERROR_FAILED_TO_OPEN_ALL_SOURCES);
 }
 
-TEST_CASE("RepoSources_UpdateSettingsDuringAction_SourcesUpdate", "[sources]")
+TEST_CASE("RepoSources_UpdateSettingsDuringAction_SourcesUpdate", "[sources][SourceIdentity]")
 {
     SetSetting(Stream::UserSources, s_SingleSource);
     SetSetting(Stream::SourcesMetadata, s_SingleSourceMetadata);
@@ -1507,7 +1948,7 @@ TEST_CASE("RepoSources_UpdateSettingsDuringAction_SourcesUpdate", "[sources]")
     }
 }
 
-TEST_CASE("RepoSources_UpdateSettingsDuringAction_MetadataUpdate", "[sources]")
+TEST_CASE("RepoSources_UpdateSettingsDuringAction_MetadataUpdate", "[sources][SourceIdentity]")
 {
     SetSetting(Stream::UserSources, s_SingleSource);
     SetSetting(Stream::SourcesMetadata, s_SingleSourceMetadata);
@@ -1569,7 +2010,7 @@ TEST_CASE("RepoSources_UpdateSettingsDuringAction_MetadataUpdate", "[sources]")
     }
 }
 
-TEST_CASE("RepoSources_RestoringWellKnownSource", "[sources]")
+TEST_CASE("RepoSources_RestoringWellKnownSource", "[sources][SourceIdentity]")
 {
     TestHook_ClearSourceFactoryOverrides();
     RemoveSetting(Stream::UserSources);

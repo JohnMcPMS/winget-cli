@@ -69,7 +69,17 @@ namespace AppInstaller::Repository
         // Source includes ones in tombstone
         SourceDetailsInternal* GetSource(std::string_view name);
 
-        // Add/remove/edit a current source
+        bool IsCurrentSource(const SourceDetails& details) const;
+
+        // Persists resolved identifiers only for matching user registrations whose identifier is still missing.
+        // Owns validation and reload/reapply/retry; changed or removed registrations are left untouched.
+        // Writes nothing if no repair applies, and does not change source metadata.
+        void RepairSourceIdentifiers(const std::vector<SourceDetails>& repairs);
+
+        void ValidateSourceIdentity(const SourceDetails& details, bool existingSource = false) const;
+        bool IsSourceIdentityShared(const SourceDetails& details) const;
+
+        // Add requires a resolved external identifier and repeats validation after reloading settings.
         void AddSource(const SourceDetailsInternal& details);
         void RemoveSource(const SourceDetailsInternal& details);
         void EditSource(const SourceDetailsInternal& details);

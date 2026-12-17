@@ -20,7 +20,13 @@ namespace AppInstaller::Repository
         // Creates a source object from the given details.
         virtual std::shared_ptr<ISourceReference> Create(const SourceDetails& details) = 0;
 
-        // Adds the source from the given details, writing back to the details any changes.
+        // Resolves a saved identifier without opening or updating the source.
+        virtual std::string GetSourceIdentifier(const SourceDetails& details) const { return details.Identifier; }
+
+        // Resolves the public identifier without publishing shared source state.
+        virtual bool PrepareAdd(SourceDetails&, IProgressCallback&) { return true; }
+
+        // Adds a prepared source without changing its public identifier.
         // Return value indicates whether the action completed.
         virtual bool Add(SourceDetails& details, IProgressCallback& progress) = 0;
 
@@ -43,5 +49,7 @@ namespace AppInstaller::Repository
 
         // Gets the factory for the given type.
         static std::unique_ptr<ISourceFactory> GetForType(std::string_view type);
+        // Returns nullptr for unsupported types.
+        static std::unique_ptr<ISourceFactory> TryGetForType(std::string_view type);
     };
 }

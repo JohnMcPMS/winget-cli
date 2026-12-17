@@ -3,12 +3,37 @@
 #include "pch.h"
 #include "TestCommon.h"
 #include "TestSettings.h"
+#include "TestHooks.h"
 #include <winget/Settings.h>
 
 using namespace AppInstaller::Settings;
 
 namespace TestCommon
 {
+    SourceIdentityTestEnvironment::PathOverrides::~PathOverrides()
+    {
+        AppInstaller::Repository::TestHook_ClearSourceFactoryOverrides();
+        for (const auto& [path, details] : OriginalPaths)
+        {
+            AppInstaller::Runtime::TestHook_SetPathOverride(path, details);
+        }
+    }
+
+    SourceIdentityTestEnvironment::SourceIdentityTestEnvironment()
+    {
+        using namespace AppInstaller::Runtime;
+        AppInstaller::Repository::TestHook_ClearSourceFactoryOverrides();
+        for (auto path : { PathName::LocalState, PathName::StandardSettings, PathName::SecureSettingsForRead, PathName::SecureSettingsForWrite })
+        {
+            Paths.OriginalPaths.emplace_back(path, GetPathDetailsFor(path));
+        }
+        TestHook_SetPathOverride(PathName::LocalState, Directory.GetPath() / "state");
+        TestHook_SetPathOverride(PathName::StandardSettings, Directory.GetPath() / "settings");
+        TestHook_SetPathOverride(PathName::SecureSettingsForRead, Directory.GetPath() / "secure");
+        TestHook_SetPathOverride(PathName::SecureSettingsForWrite, Directory.GetPath() / "secure");
+        SetSetting(Stream::UserSources, "Sources:\n");
+    }
+
     namespace
     {
         void DeleteUserSettingsFilesInternal()
