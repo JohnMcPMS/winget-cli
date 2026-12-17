@@ -76,6 +76,7 @@ namespace AppInstaller::Repository
         // that will not change between a remove/add or between additional adds.
         // Must be suitable for filesystem names unless the source is internal to winget,
         // in which case the identifier should begin with a '*' character.
+        // Resolving a missing identifier does not assign it to GetDetails; orchestration accepts it.
         virtual std::string GetIdentifier() = 0;
 
         // Get the source's configuration details from settings.

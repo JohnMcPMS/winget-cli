@@ -21,7 +21,7 @@ namespace AppInstaller::Repository::Rest
             std::string GetIdentifier() override
             {
                 Initialize();
-                return m_details.Identifier;
+                return m_restClientInformation.SourceIdentifier;
             }
 
             SourceInformation GetInformation() override
@@ -58,7 +58,9 @@ namespace AppInstaller::Repository::Rest
             {
                 Initialize();
                 RestClient restClient = RestClient::Create(m_details.Arg, m_customHeader, m_caller, m_httpClientHelper, m_restClientInformation, m_authArgs);
-                return std::make_shared<RestSource>(m_details, m_information, std::move(restClient));
+                SourceDetails details = m_details;
+                details.Identifier = m_restClientInformation.SourceIdentifier;
+                return std::make_shared<RestSource>(details, m_information, std::move(restClient));
             }
 
             void SetThreadGlobals(const std::shared_ptr<ThreadLocalStorage::ThreadGlobals>& threadGlobals) override
@@ -85,7 +87,6 @@ namespace AppInstaller::Repository::Rest
                         }
 
                         m_restClientInformation = std::move(restClientInformation);
-                        m_details.Identifier = m_restClientInformation.SourceIdentifier;
 
                         m_information.UnsupportedPackageMatchFields = m_restClientInformation.UnsupportedPackageMatchFields;
                         m_information.RequiredPackageMatchFields = m_restClientInformation.RequiredPackageMatchFields;

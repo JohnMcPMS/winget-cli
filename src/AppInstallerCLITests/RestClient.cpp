@@ -648,12 +648,15 @@ TEST_CASE("RestSource_ValidIdentifier_CachedInitialization", "[RestSource][RestI
     CAPTURE(details.Identifier);
     auto reference = RestSourceFactory::Create()->Create(details);
     REQUIRE(reference->GetIdentifier() == identifier);
+    REQUIRE(reference->GetDetails().Identifier == details.Identifier);
     REQUIRE_NOTHROW(reference->GetInformation());
+    REQUIRE(reference->GetDetails().Identifier == details.Identifier);
 
     ProgressCallback progress;
     auto source = reference->Open(progress);
     REQUIRE(source->GetIdentifier() == identifier);
     REQUIRE(source->GetDetails().Identifier == identifier);
+    REQUIRE(reference->GetDetails().Identifier == details.Identifier);
 
     TestCommon::GroupPolicyTestOverride policies;
     TestCommon::SetSetting(Settings::Stream::UserSources, "Sources: []");

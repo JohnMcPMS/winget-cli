@@ -76,6 +76,13 @@ namespace AppInstaller::Repository
         // Writes nothing if no repair applies, and does not change source metadata.
         void RepairSourceIdentifiers(const std::vector<SourceDetails>& repairs);
 
+        // Establishes a resolved identifier after matching the active registration and validating its namespace.
+        // Persists missing user identifiers; policy identifiers are retained only in this list's memory.
+        // Owns reload/reapply/retry and preserves matching in-memory policy identities across retries.
+        // Rejects removed/changed registrations and different established identifiers.
+        // Writes nothing for policy or an already-established matching identifier; does not change metadata.
+        void EstablishSourceIdentifier(const SourceDetails& details);
+
         void ValidateSourceIdentity(const SourceDetails& details, bool existingSource = false) const;
         bool IsSourceIdentityShared(const SourceDetails& details) const;
 

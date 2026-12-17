@@ -183,6 +183,35 @@ namespace AppInstaller::Repository
             return (origin == SourceOrigin::Default || origin == SourceOrigin::GroupPolicy || origin == SourceOrigin::User);
         }
 
+        void InitializeSourceIdentifier(ISourceReference& reference, bool sourceToBeAdded, std::unique_ptr<SourceList>& sourceList)
+        {
+            const auto& details = reference.GetDetails();
+            if (!ContainsAvailablePackagesInternal(details.Origin) || !details.Identifier.empty())
+            {
+                return;
+            }
+
+            SourceDetails resolvedDetails = details;
+            resolvedDetails.Identifier = reference.GetIdentifier();
+            if (sourceToBeAdded && resolvedDetails.Identifier.empty())
+            {
+                return;
+            }
+            ValidateExternalSourceIdentifier(resolvedDetails.Identifier);
+
+            if (!sourceToBeAdded)
+            {
+                if (!sourceList)
+                {
+                    sourceList = std::make_unique<SourceList>();
+                    ResolveSourceIdentifiers(*sourceList);
+                }
+                sourceList->EstablishSourceIdentifier(resolvedDetails);
+            }
+
+            reference.GetDetails().Identifier = std::move(resolvedDetails.Identifier);
+        }
+
         SourceDetails GetPredefinedSourceDetails(PredefinedSource source)
         {
             SourceDetails details;
@@ -701,6 +730,8 @@ namespace AppInstaller::Repository
         }
         else if (m_sourceReferences.size() == 1)
         {
+            std::unique_ptr<SourceList> sourceList;
+            InitializeSourceIdentifier(*m_sourceReferences[0], m_isSourceToBeAdded, sourceList);
             return m_sourceReferences[0]->GetIdentifier();
         }
         else
@@ -733,6 +764,8 @@ namespace AppInstaller::Repository
         }
         else if (m_sourceReferences.size() == 1)
         {
+            std::unique_ptr<SourceList> sourceList;
+            InitializeSourceIdentifier(*m_sourceReferences[0], m_isSourceToBeAdded, sourceList);
             return m_sourceReferences[0]->GetInformation();
         }
         else
@@ -966,6 +999,7 @@ namespace AppInstaller::Repository
                     try
 
                     {
+                        InitializeSourceIdentifier(*sourceReference, false, sourceList);
                         aggregatedSource->AddAvailableSource(sourceReference->Open(progress));
                     }
                     catch (...)
@@ -989,6 +1023,7 @@ namespace AppInstaller::Repository
             }
             else
             {
+                InitializeSourceIdentifier(*(*sourceReferencesToOpen)[0], false, sourceList);
                 m_source = (*sourceReferencesToOpen)[0]->Open(progress);
             }
         }
