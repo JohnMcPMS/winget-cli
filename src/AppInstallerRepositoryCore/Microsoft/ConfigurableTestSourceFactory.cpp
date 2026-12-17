@@ -258,7 +258,10 @@ namespace AppInstaller::Repository::Microsoft
         {
             ConfigurableTestSourceReference(const SourceDetails& details) : m_details(details)
             {
-                m_details.Identifier = "*ConfigurableTestSource";
+                if (m_details.Identifier.empty())
+                {
+                    m_details.Identifier = Utility::MakeSuitablePathPart("ConfigurableTestSource_" + m_details.Name);
+                }
             }
 
             std::string GetIdentifier() override { return m_details.Identifier; }
