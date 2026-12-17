@@ -3168,6 +3168,10 @@ Please specify one of them using the --source option to proceed.</value>
   <data name="ConfigurationHistoryRemoveArgumentDescription" xml:space="preserve">
     <value>Remove the item from history</value>
   </data>
+  <data name="ConfigurationHistoryWarning" xml:space="preserve">
+    <value>This configuration is a stored copy from history, not a reference to its original file, even if the original path is displayed. Its contents may differ from the current file. History can be modified by applications running as your user without elevation and may not have the protections of the original file. Review the displayed configuration before proceeding. To use a configuration protected against changes by unelevated applications, load the file directly from a protected location instead of history.</value>
+    <comment>Warning shown before applying or testing a configuration selected from history. History stores configuration contents separately from the original file; the retained file path does not cause the file to be read. Elevation means running with administrator privileges.</comment>
+  </data>
   <data name="ConfigureListFirstApplied" xml:space="preserve">
     <value>First Applied</value>
     <comment>Column header for date values indicating when a configuration was first applied to the system.</comment>

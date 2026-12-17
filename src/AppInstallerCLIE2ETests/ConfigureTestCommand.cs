@@ -101,6 +101,7 @@ namespace AppInstallerCLIE2ETests
         {
             var result = TestCommon.RunAICLICommand("configure --accept-configuration-agreements --verbose", TestCommon.GetTestDataFile("Configuration\\Configure_TestRepo.yml"));
             Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.StdOut, Does.Not.Contain("This configuration is a stored copy from history"));
 
             // The configuration creates a file next to itself with the given contents
             string targetFilePath = TestCommon.GetTestDataFile("Configuration\\Configure_TestRepo.txt");
@@ -110,11 +111,14 @@ namespace AppInstallerCLIE2ETests
             string guid = TestCommon.GetConfigurationInstanceIdentifierFor("Configure_TestRepo.yml");
             result = TestCommon.RunAICLICommand(CommandAndAgreements, $"-h {guid}");
             Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.StdOut, Does.Contain("This configuration is a stored copy from history, not a reference to its original file"));
+            Assert.That(result.StdOut, Does.Contain("History can be modified by applications running as your user without elevation"));
 
             File.WriteAllText(targetFilePath, "Changed contents!");
 
             result = TestCommon.RunAICLICommand(CommandAndAgreements, $"-h {guid}");
             Assert.That(result.ExitCode, Is.EqualTo(Constants.ErrorCode.S_FALSE));
+            Assert.That(result.StdOut, Does.Contain("This configuration is a stored copy from history, not a reference to its original file"));
         }
 
         /// <summary>

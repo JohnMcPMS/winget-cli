@@ -229,6 +229,7 @@ namespace AppInstallerCLIE2ETests
         {
             var result = TestCommon.RunAICLICommand(CommandAndAgreementsAndVerbose, TestCommon.GetTestDataFile("Configuration\\Configure_TestRepo.yml"));
             Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.StdOut, Does.Not.Contain("This configuration is a stored copy from history"));
 
             // The configuration creates a file next to itself with the given contents
             string targetFilePath = TestCommon.GetTestDataFile("Configuration\\Configure_TestRepo.txt");
@@ -240,6 +241,8 @@ namespace AppInstallerCLIE2ETests
             string guid = TestCommon.GetConfigurationInstanceIdentifierFor("Configure_TestRepo.yml");
             result = TestCommon.RunAICLICommand(CommandAndAgreementsAndVerbose, $"-h {guid}");
             Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.StdOut, Does.Contain("This configuration is a stored copy from history, not a reference to its original file"));
+            Assert.That(result.StdOut, Does.Contain("History can be modified by applications running as your user without elevation"));
 
             Assert.That(targetFilePath, Does.Exist);
             Assert.That(File.ReadAllText(targetFilePath), Is.EqualTo("Contents!"));
@@ -271,6 +274,7 @@ namespace AppInstallerCLIE2ETests
         {
             var result = TestCommon.RunAICLICommand(CommandAndAgreementsAndVerbose, TestCommon.GetTestDataFile("Configuration\\ShowDetails_DSCv3.yml"));
             Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.StdOut, Does.Not.Contain("This configuration is a stored copy from history"));
 
             // The configuration creates a file next to itself with the given contents
             string targetFilePath = TestCommon.GetTestDataFile("Configuration\\ShowDetails_DSCv3.txt");
@@ -282,6 +286,8 @@ namespace AppInstallerCLIE2ETests
             string guid = TestCommon.GetConfigurationInstanceIdentifierFor("ShowDetails_DSCv3.yml");
             result = TestCommon.RunAICLICommand(CommandAndAgreementsAndVerbose, $"-h {guid}");
             Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.StdOut, Does.Contain("This configuration is a stored copy from history, not a reference to its original file"));
+            Assert.That(result.StdOut, Does.Contain("History can be modified by applications running as your user without elevation"));
 
             Assert.That(targetFilePath, Does.Exist);
             Assert.That(File.ReadAllText(targetFilePath), Is.EqualTo("DSCv3 Contents!"));

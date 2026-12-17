@@ -2366,6 +2366,11 @@ namespace AppInstaller::CLI::Workflow
 
     void ConfirmConfigurationProcessing::operator()(Execution::Context& context) const
     {
+        if (context.Args.Contains(Args::Type::ConfigurationHistoryItem))
+        {
+            context.Reporter.Warn() << Resource::String::ConfigurationHistoryWarning << std::endl;
+        }
+
         context.Reporter.Warn() << Resource::String::ConfigurationWarning << std::endl;
 
         if (!context.Args.Contains(Args::Type::ConfigurationAcceptWarning))
